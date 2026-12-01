@@ -1,0 +1,1340 @@
+import { BUCKET_DEFS } from './config.js?v=20261201';
+import {
+  monthlyEquivalent,
+  computePromoMonthsLeft,
+  computePromoMonthlyTarget,
+  effectiveAutopayAmount,
+  projectCashFlow,
+  isSeasonalUtility,
+  forecastSeasonalUtilityAmount
+} from './projector.js?v=20261201';
+
+export function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function safeHref(url) {
+  const s = String(url ?? '').trim();
+  return /^https:\/\//i.test(s) ? escapeHtml(s) : '#';
+}
+
+export function formatCurrency(num, showSign = false) {
+  const n = Number(num) || 0;
+  const abs = Math.abs(n).toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  });
+  if (n < 0) return '-$' + abs;
+  if (showSign && n > 0) return '+$' + abs;
+  return '$' + abs;
+}
+
+export function ordinalDay(day) {
+  if (!day) return '—';
+  const s = ['th', 'st', 'nd', 'rd'];
+  const v = day % 100;
+  return day + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+export function groupBillsIntoBuckets(bills) {
+  const buckets = BUCKET_DEFS.map((def) => ({ ...def, items: [], monthlyTotal: 0 }));
+  const otherBucket = {
+    id: 'other',
+    title: 'Other Bills',
+    subtitle: 'Uncategorized recurring items',
+    icon: 'layers',
+    barColor: 'bg-slate-500',
+    dotColor: 'bg-slate-400',
+    iconBg: 'bg-slate-700/40 text-slate-300 border-slate-700',
+    items: [],
+    monthlyTotal: 0
+  };
+
+  bills.forEach((bill, idx) => {
+    const moEq = monthlyEquivalent(bill.perCycleAmount, bill.cadence);
+    const entry = { ...bill, originalIndex: idx, monthlyEq: moEq };
+    const matched = buckets.find((b) => b.match(bill.category));
+    const target = matched || otherBucket;
+    target.items.push(entry);
+    target.monthlyTotal += moEq;
+  });
+
+  const result = buckets.filter((b) => b.items.length > 0);
+  if (otherBucket.items.length > 0) result.push(otherBucket);
+  return result;
+}
+
+export function renderKpis(state) {
+  const monthlyIncome = state.income.reduce(
+    (sum, i) => sum + monthlyEquivalent(i.netAmount, i.cadence),
+    0
+  );
+  const fundedSubAccounts = state.bills
+    .filter((b) => /funding transfer/i.test(b.provider) && b.perCycleAmount > 0)
+    .map((b) => b.provider.split(/\s+/)[0].toLowerCase());
+  const monthlyOutflow = state.bills.reduce((sum, b) => {
+    const acctLow = (b.account || '').toLowerCase();
+    if (fundedSubAccounts.some((prefix) => prefix && acctLow.includes(prefix) && acctLow.includes('debit'))) return sum;
+    return sum + monthlyEquivalent(b.perCycleAmount, b.cadence);
+  }, 0);
+
+  const margin = monthlyIncome - monthlyOutflow;
+
+  const promoCards = state.cards.filter((c) => c.isZeroApr);
+  const promoDebt = promoCards.reduce((sum, c) => sum + c.currentBalance, 0);
+  const promoMonthlyTarget = promoCards.reduce((sum, c) => {
+    const mos = computePromoMonthsLeft(c.promoExpires);
+    return sum + computePromoMonthlyTarget(c.currentBalance, mos);
+  }, 0);
+
+  const monthlyCcAutopay = state.cards
+    .filter((c) => c.hitsChecking)
+    .reduce((sum, c) => sum + effectiveAutopayAmount(c), 0);
+
+  document.getElementById('kpi-income').textContent = formatCurrency(monthlyIncome);
+  document.getElementById('kpi-margin').textContent =
+    (margin >= 0 ? '+' : '') + formatCurrency(margin) + ' vs fixed bills';
+  document.getElementById('kpi-outflow').textContent = formatCurrency(monthlyOutflow);
+  document.getElementById('kpi-outflow-annual').textContent = formatCurrency(monthlyOutflow * 12) + ' / yr';
+  document.getElementById('kpi-promo-debt').textContent = formatCurrency(promoDebt);
+  document.getElementById('kpi-promo-monthly').textContent = formatCurrency(promoMonthlyTarget) + ' target / mo';
+  document.getElementById('kpi-cc-autopay').textContent = formatCurrency(monthlyCcAutopay);
+}
+
+export function renderProjectorTab(state) {
+  const primaryAcct = state.accounts.find((a) => /primary/i.test(a.role) || /checking/i.test(a.type)) || state.accounts[0];
+  const startingBalance = primaryAcct ? primaryAcct.balance : 0;
+
+  document.getElementById('proj-checking-bal').textContent = formatCurrency(startingBalance);
+
+  document.querySelectorAll('.horizon-btn').forEach((btn) => {
+    const active = parseInt(btn.dataset.horizon, 10) === state.horizonDays;
+    btn.className = active
+      ? 'horizon-btn px-2.5 py-1 rounded-md font-medium bg-indigo-600 text-white transition'
+      : 'horizon-btn px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-white transition';
+  });
+
+  const proj = projectCashFlow({
+    startingBalance,
+    cushion: state.cushion,
+    horizonDays: state.horizonDays,
+    income: state.income,
+    bills: state.bills,
+    cards: state.cards,
+    citTransfers: state.citTransfers,
+    rateHistory: state.rateHistory
+  });
+
+  // Store latest suggestions on state so click handlers can read exact amounts
+  state._latestSuggestions = proj.suggestions;
+
+  const banner = document.getElementById('cit-recommendation-banner');
+  if (proj.recommendedCitTransfer > 0) {
+    const firstSug = proj.suggestions[0];
+    banner.className = 'rounded-xl p-4 border bg-amber-950/40 border-amber-700/60 flex flex-wrap items-center justify-between gap-3';
+    banner.innerHTML = `
+      <div class="space-y-1">
+        <div class="flex items-center gap-2 text-amber-300 font-semibold text-sm">
+          <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0"></i>
+          <span>${firstSug ? `Next Pay-Period Transfer: ${formatCurrency(firstSug.totalNeeded)} before ${escapeHtml(firstSug.date)}` : `Transfer ${formatCurrency(proj.recommendedCitTransfer)} from Reserve Savings`}</span>
+        </div>
+        <p class="text-xs text-slate-300">
+          ${firstSug
+            ? `Covers ${formatCurrency(firstSug.shortfallNeeded)} shortfall + ${formatCurrency(firstSug.bufferNeeded)} cushion through your ${escapeHtml(firstSug.nextPaycheckDate)} paycheck. Check the inline row below once initiated.`
+            : `Checking dips below your ${formatCurrency(state.cushion)} cushion on ${escapeHtml(proj.firstShortageDate)}.`}
+        </p>
+      </div>
+      <div class="text-right text-xs text-slate-400 font-mono">
+        <div>Inflows: <span class="text-emerald-300">${formatCurrency(proj.totalInflows, true)}</span></div>
+        <div>Outflows: <span class="text-rose-300">-${formatCurrency(proj.totalOutflows)}</span></div>
+      </div>
+    `;
+  } else {
+    banner.className = 'rounded-xl p-4 border bg-emerald-950/40 border-emerald-700/60 flex flex-wrap items-center justify-between gap-3';
+    banner.innerHTML = `
+      <div class="space-y-1">
+        <div class="flex items-center gap-2 text-emerald-300 font-semibold text-sm">
+          <i data-lucide="check-circle-2" class="w-4 h-4 shrink-0"></i>
+          <span>Covered Through Next ${state.horizonDays} Days</span>
+        </div>
+        <p class="text-xs text-slate-300">
+          Projected lowest balance stays at <span class="font-mono text-white">${formatCurrency(proj.minBalance)}</span> (on ${escapeHtml(proj.minDate)}), safely above your ${formatCurrency(state.cushion)} cushion.
+        </p>
+      </div>
+      <div class="text-right text-xs text-slate-400 font-mono">
+        <div>Inflows: <span class="text-emerald-300">${formatCurrency(proj.totalInflows, true)}</span></div>
+        <div>Outflows: <span class="text-rose-300">-${formatCurrency(proj.totalOutflows)}</span></div>
+      </div>
+    `;
+  }
+
+  const realCount = proj.timeline.filter((e) => e.kind !== 'cit_suggestion').length;
+  document.getElementById('proj-summary-counts').textContent =
+    `${realCount} events · ${proj.startDate} to ${proj.endDate}`;
+
+  const tbody = document.getElementById('projector-tbody');
+  if (!proj.timeline.length) {
+    tbody.innerHTML = '<tr><td colspan="5" class="py-8 text-center text-slate-400">No scheduled checking events found.</td></tr>';
+    return;
+  }
+
+  let suggestionIdx = 0;
+  tbody.innerHTML = proj.timeline
+    .map((ev) => {
+      // Inline Pivotal-Day CIT Transfer Action Row
+      if (ev.kind === 'cit_suggestion') {
+        const idx = suggestionIdx++;
+        return `
+          <tr class="bg-indigo-950/55 border-y border-indigo-500/40">
+            <td colspan="5" class="py-3.5 px-4">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-start gap-2.5 min-w-0">
+                  <div class="mt-0.5 w-6 h-6 rounded-md bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center shrink-0">
+                    <i data-lucide="arrow-down-circle" class="w-3.5 h-3.5 text-indigo-300"></i>
+                  </div>
+                  <div class="text-xs sm:text-sm">
+                    <div class="font-semibold text-indigo-200">
+                      Pivotal Day (${escapeHtml(ev.date)}) — Cover through ${escapeHtml(ev.nextPaycheckDate)} paycheck
+                    </div>
+                    <p class="text-xs text-slate-300 mt-0.5">
+                      Transfer <span class="font-mono text-white font-semibold">${formatCurrency(ev.shortfallNeeded)}</span> shortfall + <span class="font-mono text-white font-semibold">${formatCurrency(ev.bufferNeeded)}</span> buffer = <span class="font-mono text-amber-300 font-bold">${formatCurrency(ev.totalNeeded)}</span> from Reserve Savings
+                    </p>
+                  </div>
+                </div>
+                <label class="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium px-3.5 py-2 rounded-lg cursor-pointer transition shrink-0 select-none">
+                  <input type="checkbox" data-initiate-cit="${idx}" class="w-3.5 h-3.5 rounded accent-white cursor-pointer" />
+                  <span>Initiated ${formatCurrency(ev.totalNeeded)} transfer</span>
+                </label>
+              </div>
+            </td>
+          </tr>
+        `;
+      }
+
+      // Already-Initiated Reserve Transfer Row (with Mark Cleared toggle)
+      if (ev.kind === 'cit_initiated') {
+        return `
+          <tr class="bg-emerald-950/35 hover:bg-emerald-950/50 transition">
+            <td class="py-2.5 px-4 font-mono text-xs text-emerald-200 whitespace-nowrap">${escapeHtml(ev.date)}</td>
+            <td class="py-2.5 px-4 text-emerald-200 font-medium">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span>${escapeHtml(ev.label)}</span>
+                <button data-clear-cit="${ev.transferRow}" type="button" class="text-[11px] font-medium px-2 py-0.5 rounded bg-emerald-800/60 hover:bg-emerald-700/70 text-emerald-100 border border-emerald-600/50 transition">Mark Cleared</button>
+              </div>
+            </td>
+            <td class="py-2.5 px-4 hidden sm:table-cell">
+              <span class="inline-flex px-2 py-0.5 rounded-md text-[11px] bg-emerald-900/60 text-emerald-200 border border-emerald-700/60">Initiated</span>
+            </td>
+            <td class="py-2.5 px-4 text-right font-mono text-emerald-300 font-semibold whitespace-nowrap">${formatCurrency(ev.amount, true)}</td>
+            <td class="py-2.5 px-4 text-right font-mono text-white font-semibold whitespace-nowrap">${formatCurrency(ev.runningBalance)}</td>
+          </tr>
+        `;
+      }
+
+      const rowBg = ev.negative
+        ? 'bg-rose-950/35 hover:bg-rose-950/50'
+        : ev.belowCushion
+          ? 'bg-amber-950/20 hover:bg-amber-950/35'
+          : 'hover:bg-slate-800/40';
+      const amtColor = ev.amount >= 0 ? 'text-emerald-300' : 'text-slate-200';
+      const balColor = ev.negative ? 'text-rose-300 font-bold' : ev.belowCushion ? 'text-amber-300 font-semibold' : 'text-white font-medium';
+      return `
+        <tr class="${rowBg} transition">
+          <td class="py-2.5 px-4 font-mono text-xs text-slate-300 whitespace-nowrap">${escapeHtml(ev.date)}</td>
+          <td class="py-2.5 px-4 text-white font-medium">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span>${escapeHtml(ev.label)}</span>
+              ${ev.seasonalBadge ? `<span class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-sky-500/15 text-sky-300 border border-sky-500/30" title="${escapeHtml(ev.seasonalDetail)}">${escapeHtml(ev.seasonalBadge)}</span>` : ''}
+            </div>
+          </td>
+          <td class="py-2.5 px-4 hidden sm:table-cell">
+            <span class="inline-flex px-2 py-0.5 rounded-md text-[11px] bg-slate-800 text-slate-300 border border-slate-700">${escapeHtml(ev.category)}</span>
+          </td>
+          <td class="py-2.5 px-4 text-right font-mono ${amtColor} whitespace-nowrap">${formatCurrency(ev.amount, true)}</td>
+          <td class="py-2.5 px-4 text-right font-mono ${balColor} whitespace-nowrap">${formatCurrency(ev.runningBalance)}</td>
+        </tr>
+      `;
+    })
+    .join('');
+}
+
+export function renderBillsView(state) {
+  const buckets = groupBillsIntoBuckets(state.bills);
+  const grandTotal = buckets.reduce((sum, b) => sum + b.monthlyTotal, 0);
+
+  const barEl = document.getElementById('allocation-bar');
+  const legendEl = document.getElementById('allocation-legend');
+  if (grandTotal > 0) {
+    barEl.innerHTML = buckets
+      .map((b) => {
+        const pct = (b.monthlyTotal / grandTotal) * 100;
+        const width = Math.max(pct, 1.5).toFixed(2);
+        return `<div class="${b.barColor} h-full transition-all" style="width:${width}%" title="${escapeHtml(b.title)}: ${formatCurrency(b.monthlyTotal)}/mo (${pct.toFixed(1)}%)"></div>`;
+      })
+      .join('');
+
+    legendEl.innerHTML = buckets
+      .map((b) => {
+        const pct = ((b.monthlyTotal / grandTotal) * 100).toFixed(1);
+        return `
+          <span class="inline-flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full ${b.dotColor}"></span>
+            <span class="text-slate-300">${escapeHtml(b.title)}</span>
+            <span class="font-mono text-slate-400">${pct}%</span>
+          </span>
+        `;
+      })
+      .join('');
+  }
+
+  const isBuckets = state.billsViewMode === 'buckets';
+  document.getElementById('bills-buckets-container').classList.toggle('hidden', !isBuckets);
+  document.getElementById('bills-flat-container').classList.toggle('hidden', isBuckets);
+  document.getElementById('btn-toggle-expand-all').classList.toggle('hidden', !isBuckets);
+
+  document.getElementById('btn-view-buckets').className = isBuckets
+    ? 'px-2.5 py-1 rounded-md font-medium bg-indigo-600 text-white transition'
+    : 'px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-white transition';
+  document.getElementById('btn-view-list').className = !isBuckets
+    ? 'px-2.5 py-1 rounded-md font-medium bg-indigo-600 text-white transition'
+    : 'px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-white transition';
+
+  const allExpanded = buckets.length > 0 && buckets.every((b) => state.expandedBuckets.has(b.id));
+  document.getElementById('btn-toggle-expand-all').textContent = allExpanded ? 'Collapse all' : 'Expand all';
+
+  document.getElementById('bills-buckets-container').innerHTML = buckets
+    .map((b) => {
+      const isOpen = state.expandedBuckets.has(b.id);
+      const pct = grandTotal > 0 ? ((b.monthlyTotal / grandTotal) * 100).toFixed(1) : '0.0';
+      const itemsHtml = isOpen
+        ? `<div class="border-t border-slate-800/80 divide-y divide-slate-800/60 bg-slate-950/40 fade-in">
+            ${b.items
+              .map(
+                (item) => `
+              <div class="px-4 sm:px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-800/30 transition">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-sm font-medium text-white">${escapeHtml(item.provider)}</span>
+                    ${item.hitsChecking ? '<span class="px-1.5 py-0.5 rounded text-[10px] bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">Direct ACH</span>' : ''}
+                    <span class="inline-flex px-2 py-0.5 rounded-md text-[11px] bg-slate-800/90 text-slate-300 border border-slate-700/80">${escapeHtml(item.status || 'Active')}</span>
+                  </div>
+                  <p class="text-xs text-slate-400 mt-0.5 truncate">
+                    ${escapeHtml(item.account || 'Direct')} · ${escapeHtml(item.cadence)} (${formatCurrency(item.perCycleAmount)})${item.dueDayOrAnchor ? ' · Due/Anchor: ' + escapeHtml(item.dueDayOrAnchor) : ''}
+                  </p>
+                </div>
+                <div class="flex items-center gap-3 shrink-0">
+                  <div class="text-right">
+                    <div class="text-sm font-mono font-semibold text-white">${formatCurrency(item.monthlyEq)}</div>
+                    <div class="text-[11px] text-slate-500">per mo</div>
+                  </div>
+                  <div class="flex items-center gap-1.5">
+                    <button data-open-history="${escapeHtml(item.provider)}" type="button" class="inline-flex items-center gap-1 text-xs font-medium ${getHistoryForItem(state.rateHistory, item.provider).length ? 'text-sky-300 bg-sky-500/10 hover:bg-sky-500/20 border-sky-500/25' : 'text-slate-400 bg-slate-800/70 hover:bg-slate-700/70 border-slate-700/80'} border px-2.5 py-1.5 rounded-lg transition" title="View price &amp; rate history">
+                      <i data-lucide="history" class="w-3.5 h-3.5"></i>
+                      <span>History${getHistoryForItem(state.rateHistory, item.provider).length ? ` (${getHistoryForItem(state.rateHistory, item.provider).length})` : ''}</span>
+                    </button>
+                    <button data-edit-bill="${item.originalIndex}" type="button" class="text-xs font-medium text-indigo-400 hover:text-indigo-300 px-2.5 py-1.5 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 transition">Edit</button>
+                  </div>
+                </div>
+              </div>
+            `
+              )
+              .join('')}
+          </div>`
+        : '';
+
+      return `
+        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden transition hover:border-slate-700">
+          <button type="button" data-toggle-bucket="${escapeHtml(b.id)}" class="w-full px-4 sm:px-5 py-4 flex items-center justify-between gap-4 text-left focus:outline-none">
+            <div class="flex items-center gap-3.5 min-w-0">
+              <div class="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${b.iconBg}">
+                <i data-lucide="${b.icon}" class="w-5 h-5"></i>
+              </div>
+              <div class="min-w-0">
+                <div class="flex items-center gap-2">
+                  <h3 class="text-sm sm:text-base font-semibold text-white truncate">${escapeHtml(b.title)}</h3>
+                  <span class="text-[11px] font-medium text-slate-400 bg-slate-800 px-2 py-0.5 rounded-full">${b.items.length}</span>
+                </div>
+                <p class="text-xs text-slate-400 truncate mt-0.5">${escapeHtml(b.subtitle)}</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-3 shrink-0">
+              <div class="text-right">
+                <div class="text-base sm:text-lg font-mono font-bold text-white">${formatCurrency(b.monthlyTotal)}</div>
+                <div class="text-xs text-slate-400">${pct}% of outflow</div>
+              </div>
+              <i data-lucide="${isOpen ? 'chevron-up' : 'chevron-down'}" class="w-5 h-5 text-slate-400"></i>
+            </div>
+          </button>
+          ${itemsHtml}
+        </div>
+      `;
+    })
+    .join('');
+
+  document.getElementById('bills-tbody').innerHTML = state.bills
+    .map((b, i) => {
+      const moEq = monthlyEquivalent(b.perCycleAmount, b.cadence);
+      return `
+        <tr class="hover:bg-slate-800/40 transition">
+          <td class="py-3 px-4">
+            <div class="font-medium text-white">${escapeHtml(b.provider)}</div>
+            <div class="text-xs text-slate-400">${escapeHtml(b.account)}</div>
+          </td>
+          <td class="py-3 px-4 text-slate-300 hidden md:table-cell">${escapeHtml(b.category)}</td>
+          <td class="py-3 px-4 text-slate-400 hidden lg:table-cell">${escapeHtml(b.cadence)}${b.dueDayOrAnchor ? ' · ' + escapeHtml(b.dueDayOrAnchor) : ''}</td>
+          <td class="py-3 px-4 text-right font-mono text-slate-200">${formatCurrency(b.perCycleAmount)}</td>
+          <td class="py-3 px-4 text-right font-mono font-medium text-white">${formatCurrency(moEq)}</td>
+          <td class="py-3 px-4 text-right whitespace-nowrap">
+            <div class="inline-flex items-center gap-1.5">
+              <button data-open-history="${escapeHtml(b.provider)}" type="button" class="inline-flex items-center gap-1 text-xs font-medium ${getHistoryForItem(state.rateHistory, b.provider).length ? 'text-sky-300 hover:bg-sky-500/15' : 'text-slate-400 hover:bg-slate-800'} px-2 py-1 rounded-lg transition">
+                <i data-lucide="history" class="w-3.5 h-3.5"></i>
+                <span>History</span>
+              </button>
+              <button data-edit-bill="${i}" type="button" class="text-xs font-medium text-indigo-400 hover:text-indigo-300 px-2.5 py-1 rounded-lg hover:bg-indigo-500/10 transition">Edit</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+}
+
+export function renderCardsTables(state) {
+  const indexed = state.cards.map((c, idx) => ({ ...c, originalIndex: idx }));
+  const promo = indexed
+    .filter((c) => c.isZeroApr)
+    .sort((a, b) => (a.promoExpires || '9999').localeCompare(b.promoExpires || '9999'));
+  const standard = indexed
+    .filter((c) => !c.isZeroApr)
+    .sort((a, b) => (a.dueDay || 99) - (b.dueDay || 99));
+
+  document.getElementById('promo-cards-tbody').innerHTML = promo
+    .map((c) => {
+      const mos = computePromoMonthsLeft(c.promoExpires);
+      const targetMo = computePromoMonthlyTarget(c.currentBalance, mos);
+      const urgent = mos !== null && mos <= 2.5;
+      const badgeClass = urgent
+        ? 'bg-rose-950/70 text-rose-300 border-rose-800'
+        : 'bg-slate-800 text-slate-300 border-slate-700';
+      return `
+        <tr class="hover:bg-slate-800/40 transition">
+          <td class="py-3 px-4">
+            <div class="font-medium text-white">${escapeHtml(c.name)}</div>
+            <div class="text-xs text-slate-400">•••• ${escapeHtml(c.last4)} · Due ${ordinalDay(c.dueDay)} · ${escapeHtml(c.autopayRule)}</div>
+          </td>
+          <td class="py-3 px-4 text-right font-mono font-semibold text-white">${formatCurrency(c.currentBalance)}</td>
+          <td class="py-3 px-4 text-slate-300 font-mono text-xs">${escapeHtml(c.promoExpires || '—')}</td>
+          <td class="py-3 px-4 text-right">
+            <span class="inline-flex px-2 py-0.5 rounded-md text-xs font-mono border ${badgeClass}">${mos !== null ? mos.toFixed(1) + ' mo' : '—'}</span>
+          </td>
+          <td class="py-3 px-4 text-right font-mono text-amber-300">${formatCurrency(targetMo)}</td>
+          <td class="py-3 px-4 text-right font-mono text-slate-300 hidden sm:table-cell">${formatCurrency(effectiveAutopayAmount(c))}</td>
+          <td class="py-3 px-4 text-right">
+            <button data-edit-card="${c.originalIndex}" type="button" class="text-xs font-medium text-indigo-400 hover:text-indigo-300 px-2.5 py-1 rounded-lg hover:bg-indigo-500/10 transition">Update</button>
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  document.getElementById('other-cards-tbody').innerHTML = standard
+    .map((c) => `
+      <tr class="hover:bg-slate-800/40 transition">
+        <td class="py-3 px-4">
+          <div class="font-medium text-white">${escapeHtml(c.name)}</div>
+          <div class="text-xs text-slate-400">•••• ${escapeHtml(c.last4)} · ${escapeHtml(c.issuer)}</div>
+        </td>
+        <td class="py-3 px-4 font-mono text-xs text-slate-200">${ordinalDay(c.dueDay)}</td>
+        <td class="py-3 px-4 hidden md:table-cell text-xs text-slate-400">${escapeHtml(c.autopayRule)}</td>
+        <td class="py-3 px-4 text-right font-mono text-slate-300">${formatCurrency(c.currentBalance)}</td>
+        <td class="py-3 px-4 text-right font-mono font-semibold text-white">${formatCurrency(effectiveAutopayAmount(c))}</td>
+        <td class="py-3 px-4 text-right">
+          <button data-edit-card="${c.originalIndex}" type="button" class="text-xs font-medium text-indigo-400 hover:text-indigo-300 px-2.5 py-1 rounded-lg hover:bg-indigo-500/10 transition">Update</button>
+        </td>
+      </tr>
+    `)
+    .join('');
+}
+
+export function renderMortgageTab(state) {
+  document.getElementById('mortgage-schedule-tbody').innerHTML = state.mortgageSchedule
+    .map(
+      (s) => `
+      <tr class="hover:bg-slate-800/40 transition">
+        <td class="py-3 px-4 font-medium text-white">${escapeHtml(s.period)}</td>
+        <td class="py-3 px-4 text-slate-300">${escapeHtml(s.timeline)}</td>
+        <td class="py-3 px-4 font-mono text-indigo-300">${escapeHtml(s.rate)}</td>
+        <td class="py-3 px-4 text-right font-mono text-slate-200">${escapeHtml(s.borrowerPI)}</td>
+        <td class="py-3 px-4 text-right font-mono text-slate-400 hidden sm:table-cell">${escapeHtml(s.escrow)}</td>
+        <td class="py-3 px-4 text-right font-mono font-semibold text-white">${escapeHtml(s.totalMonthly)}</td>
+      </tr>
+    `
+    )
+    .join('');
+
+  const totalSaved = state.canceledLog.reduce((sum, c) => sum + c.monthlySavings, 0);
+  document.getElementById('canceled-savings-badge').textContent =
+    `${formatCurrency(totalSaved)}/mo (${formatCurrency(totalSaved * 12)}/yr) saved`;
+
+  document.getElementById('canceled-tbody').innerHTML = state.canceledLog
+    .map(
+      (c) => `
+      <tr class="hover:bg-slate-800/40 transition">
+        <td class="py-3 px-4">
+          <div class="font-medium text-white">${escapeHtml(c.item)}</div>
+          <div class="text-xs text-slate-400">${escapeHtml(c.notes)}</div>
+        </td>
+        <td class="py-3 px-4 hidden sm:table-cell text-xs text-slate-300">${escapeHtml(c.status)}</td>
+        <td class="py-3 px-4 text-right font-mono text-emerald-300">${formatCurrency(c.monthlySavings)}</td>
+      </tr>
+    `
+    )
+    .join('');
+}
+
+export function refreshIcons() {
+  if (window.lucide) window.lucide.createIcons();
+}
+
+export function renderActionItemsBanner(state) {
+  const box = document.getElementById('action-items-banner');
+  if (!box) return;
+
+  const all = state.actionItems || [];
+  const openItems = all.filter((a) => !/^done$/i.test(a.status));
+  const doneItems = all.filter((a) => /^done$/i.test(a.status));
+
+  if (!openItems.length && !state.showAllTodos) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+
+  box.classList.remove('hidden');
+  const visible = state.showAllTodos ? all : openItems.slice(0, 2);
+
+  const priorityBadge = (p) => {
+    if (/high/i.test(p)) return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+    if (/medium/i.test(p)) return 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30';
+    return 'bg-slate-800 text-slate-300 border-slate-700';
+  };
+
+  box.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <span class="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-indigo-500/20 text-indigo-300">
+          <i data-lucide="bell-ring" class="w-3.5 h-3.5"></i>
+        </span>
+        <h2 class="text-xs sm:text-sm font-semibold text-white">Action Items &amp; Reminders</h2>
+        <span class="text-[11px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 font-medium">${openItems.length} open</span>
+      </div>
+      ${
+        all.length > 2 || doneItems.length > 0
+          ? `<button id="btn-toggle-todos" type="button" class="text-xs font-medium text-indigo-400 hover:text-indigo-300 transition">
+               ${state.showAllTodos ? 'Collapse list' : `Show all (${all.length})`}
+             </button>`
+          : ''
+      }
+    </div>
+    <div class="divide-y divide-slate-800/80">
+      ${visible
+        .map((item) => {
+          const isDone = /^done$/i.test(item.status);
+          return `
+            <div class="py-2.5 first:pt-1 last:pb-0 flex flex-wrap items-center justify-between gap-3 ${isDone ? 'opacity-55' : ''}">
+              <div class="min-w-0 flex-1 space-y-0.5">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border font-semibold ${priorityBadge(item.priority)}">${escapeHtml(item.priority || 'Task')}</span>
+                  ${item.dueDate ? `<span class="text-[11px] font-mono text-slate-400">Due ${escapeHtml(item.dueDate)}</span>` : ''}
+                  ${item.recurrence ? `<span class="text-[11px] text-slate-500">· ${escapeHtml(item.recurrence)}</span>` : ''}
+                </div>
+                <p class="text-xs sm:text-sm font-medium ${isDone ? 'line-through text-slate-400' : 'text-white'}">${escapeHtml(item.title)}</p>
+                ${item.notes ? `<p class="text-[11px] text-slate-400">${escapeHtml(item.notes)}</p>` : ''}
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                ${
+                  item.actionUrl && /^https?:\/\//i.test(item.actionUrl)
+                    ? `<a href="${safeHref(item.actionUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-xs font-medium px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition">
+                         <span>${escapeHtml(item.actionLabel)}</span>
+                         <i data-lucide="external-link" class="w-3 h-3"></i>
+                       </a>`
+                    : ''
+                }
+                ${
+                  isDone
+                    ? `<button data-todo-status="Open" data-todo-row="${item.row}" type="button" class="text-xs font-medium px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">Reopen</button>`
+                    : `<button data-todo-status="Done" data-todo-row="${item.row}" type="button" class="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 transition">
+                         <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                         <span>Mark Done</span>
+                       </button>`
+                }
+              </div>
+            </div>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+}
+
+const QUICK_CAT_META = {
+  dining: {
+    fallback: 'Restaurants, cafes, coffee shops & fast food',
+    match: (cat) => /dining|coffee|cafe/i.test(cat)
+  },
+  groceries: {
+    fallback: 'Supermarkets & grocery stores',
+    match: (cat) => /grocer|whole foods/i.test(cat)
+  },
+  gas: {
+    fallback: 'Gas stations & fuel pumps',
+    match: (cat) => /gas/i.test(cat)
+  },
+  online: {
+    fallback: 'Online retail & e-commerce orders',
+    match: (cat) => /online|amazon/i.test(cat)
+  },
+  other: {
+    fallback: 'General retail, wholesale clubs, utilities & services',
+    match: (cat) => /everything else|insurance|wholesale|drugstore|utilit|travel/i.test(cat)
+  }
+};
+
+export function renderRewardsTab(state) {
+  const spotlight = document.getElementById('rewards-spotlight');
+  const grid = document.getElementById('rewards-grid');
+  const allWrap = document.getElementById('rewards-all-wrapper');
+  const toggleAllBtn = document.getElementById('btn-toggle-all-rewards');
+  const capsStrip = document.getElementById('rewards-caps-strip');
+  const pillsEl = document.getElementById('audit-card-pills');
+  const detailEl = document.getElementById('audit-card-detail');
+  const missedBadge = document.getElementById('audit-missed-badge');
+  if (!spotlight) return;
+
+  const activeQuick = state.quickRewardCat || 'dining';
+  document.querySelectorAll('.quick-cat-btn').forEach((btn) => {
+    const active = btn.dataset.quickCat === activeQuick;
+    btn.className = active
+      ? 'quick-cat-btn flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold border bg-indigo-600 border-indigo-500 text-white shadow-sm transition' + (btn.dataset.quickCat === 'other' ? ' col-span-2 sm:col-span-1' : '')
+      : 'quick-cat-btn flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold border bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700 hover:text-white transition' + (btn.dataset.quickCat === 'other' ? ' col-span-2 sm:col-span-1' : '');
+  });
+
+  const meta = QUICK_CAT_META[activeQuick] || QUICK_CAT_META.dining;
+  const matched = (state.cardRewards || []).filter((r) => meta.match(r.category));
+  const primaryList = matched.slice(0, 2);
+
+  spotlight.innerHTML = `
+    <div class="text-xs text-slate-400 bg-slate-950/70 border border-slate-800/80 rounded-lg px-3.5 py-2">
+      <span class="text-slate-300 font-medium">Examples:</span> ${escapeHtml((() => { const names = [...new Set((state.transactionsAudit || []).filter((t) => meta.match(t.category)).map((t) => t.merchant))].slice(0, 6); return names.length ? names.join(', ') : meta.fallback; })())}
+    </div>
+    <div class="grid grid-cols-1 ${primaryList.length > 1 ? 'md:grid-cols-2' : ''} gap-3">
+      ${primaryList
+        .map((item) => {
+          const hasHack = item.giftCardHack && !/^n\/a$/i.test(item.giftCardHack) && !/^direct/i.test(item.giftCardHack);
+          return `
+            <article class="bg-slate-950/90 border border-indigo-500/30 rounded-xl p-4 space-y-2.5">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <p class="text-[11px] uppercase tracking-wider text-indigo-300/80 font-semibold">${escapeHtml(item.category)}</p>
+                  <p class="text-base font-bold text-white mt-0.5">${escapeHtml(item.bestCard)}</p>
+                </div>
+                <span class="shrink-0 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  ${escapeHtml(item.bestRate)}
+                </span>
+              </div>
+              <div class="text-xs text-slate-400 space-y-1">
+                <p><span class="text-slate-300 font-medium">Runner-up:</span> ${escapeHtml(item.runnerUpCard)} (${escapeHtml(item.runnerUpRate)})</p>
+                ${item.capOrRule ? `<p><span class="text-slate-300 font-medium">Cap:</span> ${escapeHtml(item.capOrRule)}</p>` : ''}
+              </div>
+              ${
+                hasHack
+                  ? `<div class="bg-amber-500/10 border border-amber-500/25 rounded-lg px-3 py-2 text-xs text-amber-200">
+                       <span class="font-semibold text-amber-300">Gift Card Hack:</span> ${escapeHtml(item.giftCardHack)}
+                     </div>`
+                  : ''
+              }
+              ${item.notes ? `<p class="text-[11px] text-slate-400 pt-1.5 border-t border-slate-800/80">${escapeHtml(item.notes)}</p>` : ''}
+            </article>
+          `;
+        })
+        .join('')}
+    </div>
+  `;
+
+  if (allWrap && toggleAllBtn) {
+    allWrap.classList.toggle('hidden', !state.showAllRewards);
+    toggleAllBtn.textContent = state.showAllRewards ? 'Hide full list' : `Show all ${(state.cardRewards || []).length} categories`;
+  }
+
+  if (grid && state.showAllRewards) {
+    const q = (state.rewardsQuery || '').trim().toLowerCase();
+    const filtered = (state.cardRewards || []).filter((item) => {
+      if (!q) return true;
+      return [item.category, item.bestCard, item.bestRate, item.runnerUpCard, item.giftCardHack, item.notes]
+        .join(' ')
+        .toLowerCase()
+        .includes(q);
+    });
+    grid.innerHTML = filtered
+      .map(
+        (item) => `
+          <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3.5 space-y-1.5">
+            <div class="flex items-start justify-between gap-2">
+              <p class="text-xs font-semibold text-white">${escapeHtml(item.category)}</p>
+              <span class="text-[11px] font-semibold text-emerald-300">${escapeHtml(item.bestRate)}</span>
+            </div>
+            <p class="text-xs text-indigo-300 font-medium">${escapeHtml(item.bestCard)}</p>
+            <p class="text-[11px] text-slate-400">Runner-up: ${escapeHtml(item.runnerUpCard)} (${escapeHtml(item.runnerUpRate)}) · ${escapeHtml(item.capOrRule)}</p>
+          </div>
+        `
+      )
+      .join('');
+  }
+
+  // Block 2: Goal & Cap Progress Bars
+  const txns = state.transactionsAudit || [];
+  const annualGoalCard = (state.cardRewards || []).find((r) => /hotel|travel/i.test(r.category))?.bestCard || '';
+  const annualGoalSpend = annualGoalCard ? txns.filter((t) => t.cardUsed.toLowerCase().includes(annualGoalCard.split('(')[0].trim().toLowerCase())).reduce((s, t) => s + t.amount, 0) : 0;
+  const freedomQ4Spend = txns
+    .filter((t) => { const qCard = (state.cardRewards || []).find((r) => /5% \(q/i.test(r.bestRate))?.bestCard || ''; return qCard && t.cardUsed.toLowerCase().includes(qCard.split('(')[0].trim().toLowerCase()) && /dining|grocer/i.test(t.category); })
+    .reduce((s, t) => s + t.amount, 0);
+
+  if (capsStrip) {
+    const bevyPct = Math.min(100, (annualGoalSpend / 15000) * 100);
+    const freedomPct = Math.min(100, (freedomQ4Spend / 1500) * 100);
+    capsStrip.innerHTML = `
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-xs font-semibold text-white">Annual Spend Goal ($15k Target)</p>
+          <span class="text-xs font-mono text-indigo-300">${formatCurrency(annualGoalSpend)} / $15,000</span>
+        </div>
+        <div class="h-2 rounded-full bg-slate-800 overflow-hidden">
+          <div class="h-full bg-indigo-500 rounded-full" style="width:${Math.max(2, bevyPct)}%"></div>
+        </div>
+        <p class="text-[11px] text-slate-400">Partial 2026 window (Sep–Nov audit). Resets to full-year tracking Jan 1, 2027 ($1,250/mo pace).</p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-xs font-semibold text-white">Quarterly 5% Bonus Cap ($1,500)</p>
+          <span class="text-xs font-mono text-emerald-300">${formatCurrency(freedomQ4Spend)} / $1,500</span>
+        </div>
+        <div class="h-2 rounded-full bg-slate-800 overflow-hidden">
+          <div class="h-full bg-emerald-500 rounded-full" style="width:${Math.max(2, freedomPct)}%"></div>
+        </div>
+        <p class="text-[11px] text-slate-400">Q4 2026 Dining &amp; Grocery spend on Freedom (max $75 back). Activate by Dec 14 at chasebonus.com.</p>
+      </div>
+    `;
+  }
+
+  // Block 3: Per-Card Drill-Down
+  if (!pillsEl || !detailEl) return;
+  const totalMissed = txns.reduce((s, t) => s + t.estMissedValue, 0);
+  if (missedBadge) {
+    missedBadge.textContent = `Est. missed (90d): ${formatCurrency(totalMissed)} (~${formatCurrency(totalMissed * 4)}/yr)`;
+  }
+
+  const cardSet = new Set();
+  txns.forEach((t) => {
+    if (t.cardUsed) cardSet.add(t.cardUsed);
+    if (t.bestCard) cardSet.add(t.bestCard);
+  });
+  const cardNames = Array.from(cardSet);
+  if (!state.selectedAuditCard || !cardNames.includes(state.selectedAuditCard)) {
+    state.selectedAuditCard = cardNames[0] || '';
+  }
+
+  pillsEl.innerHTML = cardNames
+    .map((name) => {
+      const active = name === state.selectedAuditCard;
+      const moveCount = txns.filter((t) => t.bestCard === name && t.cardUsed !== name).length;
+      return `
+        <button data-audit-card="${escapeHtml(name)}" type="button" class="audit-card-pill inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition ${
+          active
+            ? 'bg-indigo-600 border-indigo-500 text-white'
+            : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700 hover:text-white'
+        }">
+          <span>${escapeHtml(name)}</span>
+          ${moveCount > 0 ? `<span class="text-[10px] px-1.5 py-0.2 rounded-full ${active ? 'bg-white/20 text-white' : 'bg-amber-500/20 text-amber-300'}">+${moveCount}</span>` : ''}
+        </button>
+      `;
+    })
+    .join('');
+
+  const sel = state.selectedAuditCard;
+  const onThisCard = txns.filter((t) => t.cardUsed === sel);
+  const shouldMoveHere = txns.filter((t) => t.bestCard === sel && t.cardUsed !== sel);
+  const moveMissedTotal = shouldMoveHere.reduce((s, t) => s + t.estMissedValue, 0);
+
+  const renderTxnRow = (t, isMoveList) => {
+    const isTop = /^top/i.test(t.status);
+    return `
+      <tr class="hover:bg-slate-800/35 transition">
+        <td class="py-2.5 px-3 font-mono text-xs text-slate-400 whitespace-nowrap">${escapeHtml(t.date)}</td>
+        <td class="py-2.5 px-3">
+          <p class="text-xs font-medium text-white">${escapeHtml(t.merchant)}</p>
+          <p class="text-[11px] text-slate-400">${escapeHtml(t.category)}${isMoveList ? ` · Currently on ${escapeHtml(t.cardUsed)} (${escapeHtml(t.currentRate)})` : ''}</p>
+        </td>
+        <td class="py-2.5 px-3 text-right font-mono text-xs text-white whitespace-nowrap">${formatCurrency(t.amount)}</td>
+        <td class="py-2.5 px-3 text-right whitespace-nowrap">
+          ${
+            isMoveList
+              ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">${escapeHtml(t.bestRate)} (+${formatCurrency(t.estMissedValue)})</span>`
+              : isTop
+              ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Top Rate (${escapeHtml(t.currentRate)})</span>`
+              : `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-200 border border-amber-500/30">Use ${escapeHtml(t.bestCard.replace(/\s*\(.*/, ''))} (${escapeHtml(t.bestRate)})</span>`
+          }
+        </td>
+      </tr>
+    `;
+  };
+
+  detailEl.innerHTML = `
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="bg-slate-950/70 border border-slate-800 rounded-xl overflow-hidden">
+        <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2">
+          <h3 class="text-xs font-semibold text-white">Should Move to ${escapeHtml(sel)}</h3>
+          <span class="text-[11px] text-emerald-300 font-medium">${shouldMoveHere.length} txns · +${formatCurrency(moveMissedTotal)}</span>
+        </div>
+        ${
+          shouldMoveHere.length
+            ? `<div class="overflow-x-auto max-h-80 overflow-y-auto"><table class="w-full text-left border-collapse"><tbody class="divide-y divide-slate-800/70">${shouldMoveHere.map((t) => renderTxnRow(t, true)).join('')}</tbody></table></div>`
+            : `<p class="p-4 text-xs text-slate-400">No misrouted purchases from other cards belong on this card.</p>`
+        }
+      </div>
+
+      <div class="bg-slate-950/70 border border-slate-800 rounded-xl overflow-hidden">
+        <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2">
+          <h3 class="text-xs font-semibold text-white">Currently on ${escapeHtml(sel)}</h3>
+          <span class="text-[11px] text-slate-400">${onThisCard.length} txns</span>
+        </div>
+        ${
+          onThisCard.length
+            ? `<div class="overflow-x-auto max-h-80 overflow-y-auto"><table class="w-full text-left border-collapse"><tbody class="divide-y divide-slate-800/70">${onThisCard.map((t) => renderTxnRow(t, false)).join('')}</tbody></table></div>`
+            : `<p class="p-4 text-xs text-slate-400">No audited purchases logged on this card in the 90-day window.</p>`
+        }
+      </div>
+    </div>
+  `;
+}
+
+export function getHistoryForItem(rateHistory, itemName) {
+  const target = String(itemName || '').trim().toLowerCase();
+  if (!target || !Array.isArray(rateHistory)) return [];
+  return rateHistory
+    .filter((h) => h.itemName.toLowerCase() === target)
+    .sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate));
+}
+
+function buildTrendSvg(entries, isIncome) {
+  if (entries.length < 2) return '';
+  const w = 560;
+  const h = 150;
+  const padL = 56;
+  const padR = 18;
+  const padT = 18;
+  const padB = 28;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  const vals = entries.map((e) => e.amount);
+  const minVal = Math.min(...vals);
+  const maxVal = Math.max(...vals);
+  const span = maxVal - minVal;
+  const yMin = span > 0 ? Math.max(0, minVal - span * 0.15) : Math.max(0, minVal * 0.9);
+  const yMax = span > 0 ? maxVal + span * 0.15 : (maxVal > 0 ? maxVal * 1.1 : 10);
+  const ySpan = yMax - yMin || 1;
+
+  const pts = entries.map((e, i) => {
+    const x = padL + (i / (entries.length - 1)) * plotW;
+    const y = padT + plotH - ((e.amount - yMin) / ySpan) * plotH;
+    return { x, y, entry: e };
+  });
+
+  const linePoints = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const areaPath =
+    `M ${pts[0].x.toFixed(1)},${(padT + plotH).toFixed(1)} ` +
+    pts.map((p) => `L ${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ') +
+    ` L ${pts[pts.length - 1].x.toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+
+  const strokeColor = isIncome ? '#34d399' : '#38bdf8';
+  const fillColor = isIncome ? '#10b981' : '#0ea5e9';
+  const midVal = (yMin + yMax) / 2;
+
+  const xLabels = [0, Math.floor((entries.length - 1) / 2), entries.length - 1]
+    .filter((v, idx, arr) => arr.indexOf(v) === idx)
+    .map((idx) => {
+      const p = pts[idx];
+      const anchor = idx === 0 ? 'start' : idx === entries.length - 1 ? 'end' : 'middle';
+      return `<text x="${p.x.toFixed(1)}" y="${h - 6}" text-anchor="${anchor}" fill="#94a3b8" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">${escapeHtml(entries[idx].effectiveDate.slice(0, 7))}</text>`;
+    })
+    .join('');
+
+  const dots = pts
+    .map(
+      (p) => `
+      <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" fill="${strokeColor}" stroke="#0f172a" stroke-width="2">
+        <title>${escapeHtml(p.entry.effectiveDate)}: ${formatCurrency(p.entry.amount)} (${escapeHtml(p.entry.eventType)})</title>
+      </circle>`
+    )
+    .join('');
+
+  return `
+    <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+      <svg viewBox="0 0 ${w} ${h}" class="w-full h-36 sm:h-40 overflow-visible" role="img" aria-label="Historical trend chart">
+        <defs>
+          <linearGradient id="histAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="${fillColor}" stop-opacity="0.28" />
+            <stop offset="100%" stop-color="${fillColor}" stop-opacity="0.02" />
+          </linearGradient>
+        </defs>
+        <line x1="${padL}" y1="${padT}" x2="${w - padR}" y2="${padT}" stroke="#1e293b" stroke-dasharray="3 3" />
+        <line x1="${padL}" y1="${(padT + plotH / 2).toFixed(1)}" x2="${w - padR}" y2="${(padT + plotH / 2).toFixed(1)}" stroke="#1e293b" stroke-dasharray="3 3" />
+        <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="#334155" />
+        <text x="${padL - 8}" y="${padT + 4}" text-anchor="end" fill="#94a3b8" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">${formatCurrency(yMax)}</text>
+        <text x="${padL - 8}" y="${(padT + plotH / 2 + 4).toFixed(1)}" text-anchor="end" fill="#64748b" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">${formatCurrency(midVal)}</text>
+        <text x="${padL - 8}" y="${padT + plotH + 3}" text-anchor="end" fill="#94a3b8" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">${formatCurrency(yMin)}</text>
+        <path d="${areaPath}" fill="url(#histAreaGrad)" />
+        <polyline fill="none" stroke="${strokeColor}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" points="${linePoints}" />
+        ${dots}
+        ${xLabels}
+      </svg>
+    </div>
+  `;
+}
+
+export function renderHistoryModal(state, itemName) {
+  const titleEl = document.getElementById('history-modal-title');
+  const subtitleEl = document.getElementById('history-modal-subtitle');
+  const bodyEl = document.getElementById('history-modal-body');
+  if (!titleEl || !bodyEl) return;
+
+  const entries = getHistoryForItem(state.rateHistory, itemName);
+  const isIncome = entries.some((e) => /income/i.test(e.itemType)) || /payroll|salary|income/i.test(itemName);
+
+  titleEl.textContent = itemName + ' — History';
+  subtitleEl.textContent = entries.length
+    ? `${entries.length} verified ${entries.length === 1 ? 'record' : 'records'} from ${entries[0].effectiveDate} to ${entries[entries.length - 1].effectiveDate}`
+    : 'No historical entries logged yet in the Rate_History tab.';
+
+  if (!entries.length) {
+    bodyEl.innerHTML = `
+      <div class="bg-slate-950/60 border border-slate-800 rounded-xl p-6 text-center space-y-2">
+        <p class="text-sm text-slate-300">No historical rate changes or statements logged for <span class="text-white font-medium">${escapeHtml(itemName)}</span> yet.</p>
+        <p class="text-xs text-slate-400">Click <span class="text-indigo-300 font-medium">+ Log Entry</span> above to record a baseline or rate change directly to your Google Sheet.</p>
+      </div>
+    `;
+    return;
+  }
+
+  const first = entries[0];
+  const latest = entries[entries.length - 1];
+  const netDelta = latest.amount - first.amount;
+  const netPct = first.amount > 0 ? (netDelta / first.amount) * 100 : 0;
+  const avg = entries.reduce((s, e) => s + e.amount, 0) / entries.length;
+  const minVal = Math.min(...entries.map((e) => e.amount));
+  const maxVal = Math.max(...entries.map((e) => e.amount));
+
+  const deltaColor = (d) => {
+    if (Math.abs(d) < 0.005) return 'text-slate-400';
+    if (isIncome) return d > 0 ? 'text-emerald-300' : 'text-amber-300';
+    return d > 0 ? 'text-rose-300' : 'text-emerald-300';
+  };
+
+  const eventBadge = (ev) => {
+    if (/rate change/i.test(ev)) return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+    if (/renewal/i.test(ev)) return 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+    if (/paycheck/i.test(ev)) return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+    return 'bg-slate-800 text-slate-300 border-slate-700';
+  };
+
+  const rowsHtml = [...entries]
+    .reverse()
+    .map((e) => {
+      const signPct = e.deltaPct > 0 ? `+${e.deltaPct.toFixed(1)}%` : `${e.deltaPct.toFixed(1)}%`;
+      const srcHtml = /^https?:\/\//i.test(e.sourceLink)
+        ? `<a href="${safeHref(e.sourceLink)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-300 hover:text-indigo-200 underline underline-offset-2">Email<i data-lucide="external-link" class="w-3 h-3"></i></a>`
+        : `<span class="text-[11px] text-slate-500">${escapeHtml(e.sourceLink || 'Manual')}</span>`;
+
+      return `
+        <tr class="hover:bg-slate-800/40 transition">
+          <td class="py-2.5 px-3 font-mono text-xs text-slate-300 whitespace-nowrap">${escapeHtml(e.effectiveDate)}</td>
+          <td class="py-2.5 px-3">
+            <span class="inline-flex px-2 py-0.5 rounded-md text-[10px] font-medium border ${eventBadge(e.eventType)} whitespace-nowrap">${escapeHtml(e.eventType)}</span>
+            ${e.notes ? `<div class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(e.notes)}</div>` : ''}
+          </td>
+          <td class="py-2.5 px-3 text-right font-mono text-xs font-semibold text-white whitespace-nowrap">${formatCurrency(e.amount)}</td>
+          <td class="py-2.5 px-3 text-right font-mono text-xs ${deltaColor(e.delta)} whitespace-nowrap">
+            ${Math.abs(e.delta) < 0.005 ? '—' : `${formatCurrency(e.delta, true)} (${signPct})`}
+          </td>
+          <td class="py-2.5 px-3 text-right whitespace-nowrap">${srcHtml}</td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  bodyEl.innerHTML = `
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+      <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+        <div class="text-[11px] text-slate-400">Latest</div>
+        <div class="text-base font-mono font-bold text-white mt-0.5">${formatCurrency(latest.amount)}</div>
+        <div class="text-[10px] text-slate-500">${escapeHtml(latest.effectiveDate)}</div>
+      </div>
+      <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+        <div class="text-[11px] text-slate-400">First Recorded</div>
+        <div class="text-base font-mono font-semibold text-slate-200 mt-0.5">${formatCurrency(first.amount)}</div>
+        <div class="text-[10px] text-slate-500">${escapeHtml(first.effectiveDate)}</div>
+      </div>
+      <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+        <div class="text-[11px] text-slate-400">Net Change</div>
+        <div class="text-base font-mono font-bold ${deltaColor(netDelta)} mt-0.5">${entries.length > 1 ? formatCurrency(netDelta, true) : '—'}</div>
+        <div class="text-[10px] text-slate-500">${entries.length > 1 ? (netPct > 0 ? '+' : '') + netPct.toFixed(1) + '% overall' : 'Single record'}</div>
+      </div>
+      <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+        <div class="text-[11px] text-slate-400">Avg / Range</div>
+        <div class="text-base font-mono font-semibold text-slate-200 mt-0.5">${formatCurrency(avg)}</div>
+        <div class="text-[10px] text-slate-500">${formatCurrency(minVal)} – ${formatCurrency(maxVal)}</div>
+      </div>
+    </div>
+
+    ${(() => {
+      if (!isSeasonalUtility(itemName)) return '';
+      const now = new Date();
+      const cards = [1, 2, 3].map((offset) => {
+        const d = new Date(now.getFullYear(), now.getMonth() + offset, 1);
+        const mName = d.toLocaleString('en-US', { month: 'short', year: 'numeric' });
+        const fc = forecastSeasonalUtilityAmount(itemName, d.getFullYear(), d.getMonth(), latest.amount, state.rateHistory);
+        return `
+          <div class="bg-sky-950/35 border border-sky-500/25 rounded-xl p-2.5">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-[11px] font-medium text-sky-200">${escapeHtml(mName)}</span>
+              <span class="text-[10px] font-mono text-sky-300">+${(fc.padPct * 100).toFixed(0)}%</span>
+            </div>
+            <div class="text-sm font-mono font-bold text-white mt-0.5">${formatCurrency(fc.amount)}</div>
+            <div class="text-[10px] text-slate-400 mt-0.5 leading-tight">${escapeHtml(fc.detail)}</div>
+          </div>`;
+      }).join('');
+      return `
+        <div class="space-y-1.5">
+          <div class="text-[11px] font-medium text-sky-300 flex items-center gap-1.5">
+            <i data-lucide="calendar-clock" class="w-3.5 h-3.5"></i>
+            <span>Next 3 Months Conservative Seasonal Forecast (min +5% or YoY trend)</span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">${cards}</div>
+        </div>`;
+    })()}
+
+    ${buildTrendSvg(entries, isIncome)}
+
+    <div class="bg-slate-950/50 border border-slate-800 rounded-xl overflow-hidden">
+      <div class="overflow-x-auto">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr class="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400 bg-slate-900/70">
+              <th class="py-2.5 px-3">Date</th>
+              <th class="py-2.5 px-3">Event &amp; Notes</th>
+              <th class="py-2.5 px-3 text-right">Amount</th>
+              <th class="py-2.5 px-3 text-right">Change</th>
+              <th class="py-2.5 px-3 text-right">Source</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800/70">${rowsHtml}</tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+const GENERIC_FIXED_RE = /(security|insurance|mortgage|electric|gas|water|trash|hoa|student loan|annual fee|membership fee|renewal fee|google one)/i;
+
+export function computeSafeToSpend(state, monthKey) {
+  const monthlyIncome = state.income.reduce(
+    (sum, i) => sum + monthlyEquivalent(i.netAmount, i.cadence),
+    0
+  );
+  const fundedSubAccounts = state.bills
+    .filter((b) => /funding transfer/i.test(b.provider) && b.perCycleAmount > 0)
+    .map((b) => b.provider.split(/\s+/)[0].toLowerCase());
+  const monthlyOutflow = state.bills.reduce((sum, b) => {
+    const acctLow = (b.account || '').toLowerCase();
+    if (fundedSubAccounts.some((prefix) => prefix && acctLow.includes(prefix) && acctLow.includes('debit'))) return sum;
+    return sum + monthlyEquivalent(b.perCycleAmount, b.cadence);
+  }, 0);
+  const zeroAprMins = state.cards
+    .filter((c) => c.isZeroApr && c.hitsChecking)
+    .reduce((sum, c) => sum + effectiveAutopayAmount(c), 0);
+
+  const monthlyCap = Math.max(0, monthlyIncome - monthlyOutflow - zeroAprMins);
+
+  // Merge Transactions_Audit + Receipts (deduplicated by date + amount)
+  const merged = [];
+  const seen = new Set();
+  (state.transactionsAudit || []).forEach((t) => {
+    const key = `${t.date}|${Number(t.amount).toFixed(2)}`;
+    seen.add(key);
+    merged.push({
+      date: t.date,
+      merchant: t.merchant,
+      amount: t.amount,
+      card: t.cardUsed,
+      category: t.category || 'Other',
+      source: 'Audit'
+    });
+  });
+  (state.receipts || []).forEach((r) => {
+    const key = `${r.date}|${Number(r.total).toFixed(2)}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push({
+        date: r.date,
+        merchant: r.merchant,
+        amount: r.total,
+        card: r.paymentMethod || 'Card',
+        category: r.category || 'Other',
+        source: r.source || 'Receipt'
+      });
+    }
+  });
+
+  // Available months (always include current calendar month)
+  const now = new Date();
+  const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const monthSet = new Set([currentMonth]);
+  merged.forEach((m) => {
+    if (/^\d{4}-\d{2}/.test(m.date)) monthSet.add(m.date.slice(0, 7));
+  });
+  const months = Array.from(monthSet).sort().reverse();
+  const activeMonth = monthKey && monthSet.has(monthKey) ? monthKey : currentMonth;
+
+  const inMonth = merged
+    .filter((m) => m.date.startsWith(activeMonth))
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  const everyday = [];
+  const excludedFixed = [];
+  inMonth.forEach((tx) => {
+    const billTokens = (state.bills || []).map((b) => b.provider.split(/[(\s]/)[0].toLowerCase()).filter((w) => w.length >= 3);
+    const mLow = tx.merchant.toLowerCase();
+    if (GENERIC_FIXED_RE.test(tx.merchant) || billTokens.some((tok) => mLow.includes(tok))) excludedFixed.push(tx);
+    else everyday.push(tx);
+  });
+
+  const spent = everyday.reduce((s, t) => s + t.amount, 0);
+  const excludedTotal = excludedFixed.reduce((s, t) => s + t.amount, 0);
+  const remaining = monthlyCap - spent;
+
+  // Category breakdown
+  const catMap = new Map();
+  everyday.forEach((t) => {
+    const c = t.category || 'Other';
+    catMap.set(c, (catMap.get(c) || 0) + t.amount);
+  });
+  const topCategories = Array.from(catMap.entries())
+    .map(([name, total]) => ({ name, total }))
+    .sort((a, b) => b.total - a.total);
+
+  // Card-billed fixed & sinking funds (excluding checking-funded debit & escrowed $0)
+  const sinkingItems = state.bills
+    .filter((b) => !b.hitsChecking && b.perCycleAmount > 0 && !/debit/i.test(b.account))
+    .map((b) => ({
+      provider: b.provider,
+      cadence: b.cadence,
+      perCycle: b.perCycleAmount,
+      monthlyEq: monthlyEquivalent(b.perCycleAmount, b.cadence),
+      account: b.account
+    }));
+  const sinkingMonthlyTotal = sinkingItems.reduce((s, x) => s + x.monthlyEq, 0);
+
+  return {
+    monthlyIncome,
+    monthlyOutflow,
+    zeroAprMins,
+    monthlyCap,
+    weeklyCap: (monthlyCap * 12) / 52,
+    months,
+    activeMonth,
+    everyday,
+    excludedFixed,
+    spent,
+    excludedTotal,
+    remaining,
+    pctUsed: monthlyCap > 0 ? (spent / monthlyCap) * 100 : 0,
+    topCategories,
+    sinkingItems,
+    sinkingMonthlyTotal
+  };
+}
+
+export function renderSafeToSpendCard(state) {
+  const box = document.getElementById('safe-to-spend-card');
+  if (!box) return;
+
+  const sts = computeSafeToSpend(state, state.safeToSpendMonth);
+  state.safeToSpendMonth = sts.activeMonth;
+
+  const isOver = sts.remaining < 0;
+  const isWarn = !isOver && sts.pctUsed >= 80;
+  const barColor = isOver ? 'bg-rose-500' : isWarn ? 'bg-amber-400' : 'bg-emerald-400';
+  const heroColor = isOver ? 'text-rose-300' : isWarn ? 'text-amber-300' : 'text-emerald-300';
+  const clampedPct = Math.min(100, Math.max(0, sts.pctUsed));
+
+  const monthOptions = sts.months
+    .map((m) => `<option value="${escapeHtml(m)}" ${m === sts.activeMonth ? 'selected' : ''}>${escapeHtml(m)}</option>`)
+    .join('');
+
+  const catPills = sts.topCategories.length
+    ? sts.topCategories
+        .slice(0, 5)
+        .map(
+          (c) => `
+          <span class="inline-flex items-center gap-1.5 text-xs bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1">
+            <span class="text-slate-300">${escapeHtml(c.name)}</span>
+            <span class="font-mono font-semibold text-white">${formatCurrency(c.total)}</span>
+          </span>`
+        )
+        .join('')
+    : '<span class="text-xs text-slate-400">No everyday card purchases logged for this month yet — fresh slate!</span>';
+
+  const sinkingHtml = sts.sinkingItems.length
+    ? `
+      <details class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3">
+        <summary class="cursor-pointer flex items-center justify-between text-xs font-medium text-slate-300 select-none">
+          <span class="inline-flex items-center gap-1.5">
+            <i data-lucide="piggy-bank" class="w-3.5 h-3.5 text-sky-400"></i>
+            <span>Card-Billed Fixed &amp; Sinking Funds (auto-excluded from cap)</span>
+          </span>
+          <span class="font-mono text-sky-300">${formatCurrency(sts.sinkingMonthlyTotal)}/mo set aside</span>
+        </summary>
+        <div class="mt-2.5 pt-2.5 border-t border-slate-800/80 space-y-1.5 text-xs">
+          ${sts.sinkingItems
+            .map(
+              (s) => `
+            <div class="flex items-center justify-between gap-2 text-slate-300">
+              <span class="truncate">${escapeHtml(s.provider)} <span class="text-slate-500">(${escapeHtml(s.cadence)} ${formatCurrency(s.perCycle)})</span></span>
+              <span class="font-mono text-white shrink-0">${formatCurrency(s.monthlyEq)}/mo</span>
+            </div>`
+            )
+            .join('')}
+        </div>
+      </details>`
+    : '';
+
+  const recentListHtml = sts.everyday.length
+    ? `
+      <details class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3">
+        <summary class="cursor-pointer flex items-center justify-between text-xs font-medium text-slate-300 select-none">
+          <span>Logged Everyday Swipes in ${escapeHtml(sts.activeMonth)} (${sts.everyday.length})</span>
+          <span class="font-mono text-slate-400">${formatCurrency(sts.spent)} total</span>
+        </summary>
+        <div class="mt-2.5 pt-2.5 border-t border-slate-800/80 divide-y divide-slate-800/60 max-h-56 overflow-y-auto text-xs">
+          ${sts.everyday
+            .map(
+              (t) => `
+            <div class="py-1.5 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <span class="font-mono text-[11px] text-slate-500 mr-2">${escapeHtml(t.date)}</span>
+                <span class="text-white font-medium">${escapeHtml(t.merchant)}</span>
+                <span class="text-slate-500 ml-1.5 hidden sm:inline">· ${escapeHtml(t.card)}</span>
+              </div>
+              <span class="font-mono text-slate-200 shrink-0">${formatCurrency(t.amount)}</span>
+            </div>`
+            )
+            .join('')}
+        </div>
+      </details>`
+    : '';
+
+  const cardOptions = state.cards
+    .filter((c) => !c.isZeroApr)
+    .map((c) => `<option value="${escapeHtml(c.name)} (...${escapeHtml(c.last4)})">${escapeHtml(c.name)} (...${escapeHtml(c.last4)})</option>`)
+    .join('');
+
+  box.innerHTML = `
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2">
+          <i data-lucide="gauge" class="w-4 h-4 text-emerald-400"></i>
+          <h2 class="text-sm font-semibold text-white">Monthly Safe-to-Spend Meter (All Everyday Cards)</h2>
+        </div>
+        <p class="text-xs text-slate-400 mt-0.5">
+          ${formatCurrency(sts.monthlyIncome)} income − ${formatCurrency(sts.monthlyOutflow)} fixed bills − ${formatCurrency(sts.zeroAprMins)} 0% APR mins = <span class="text-white font-mono font-semibold">${formatCurrency(sts.monthlyCap)}/mo</span> (~${formatCurrency(sts.weeklyCap)}/wk)
+        </p>
+      </div>
+      <div class="flex items-center gap-2">
+        <select id="sts-month-select" class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-indigo-500">
+          ${monthOptions}
+        </select>
+        <button id="btn-toggle-quick-spend" type="button" class="inline-flex items-center gap-1 text-xs font-medium text-indigo-300 hover:text-white bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 px-2.5 py-1.5 rounded-lg transition">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+          <span>Log Swipe</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Inline Quick-Log Swipe Form -->
+    <form id="quick-spend-form" class="${state.showQuickSpendForm ? '' : 'hidden'} bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 space-y-3">
+      <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+        <div>
+          <label for="qs-date" class="block text-[11px] text-slate-400 mb-1">Date</label>
+          <input id="qs-date" type="date" value="${new Date().toISOString().slice(0, 10)}" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500" required />
+        </div>
+        <div>
+          <label for="qs-merchant" class="block text-[11px] text-slate-400 mb-1">Merchant</label>
+          <input id="qs-merchant" type="text" placeholder="e.g. Grocery store, Restaurant" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500" required />
+        </div>
+        <div>
+          <label for="qs-amount" class="block text-[11px] text-slate-400 mb-1">Amount ($)</label>
+          <input id="qs-amount" type="number" step="0.01" min="0.01" placeholder="0.00" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500" required />
+        </div>
+        <div>
+          <label for="qs-category" class="block text-[11px] text-slate-400 mb-1">Category</label>
+          <select id="qs-category" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500">
+            <option value="Groceries">Groceries</option>
+            <option value="Dining & Fast Food">Dining &amp; Fast Food</option>
+            <option value="Gas">Gas</option>
+            <option value="Online Retail">Online Retail</option>
+            <option value="Whole Foods & Amazon">Whole Foods &amp; Amazon</option>
+            <option value="Wholesale Clubs">Wholesale Clubs</option>
+            <option value="Everything Else">Everything Else</option>
+          </select>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <select id="qs-card" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500">
+          ${cardOptions || '<option value="Credit Card">Credit Card</option>'}
+        </select>
+        <div class="flex items-center gap-2">
+          <button id="btn-cancel-quick-spend" type="button" class="px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg transition">Cancel</button>
+          <button id="btn-save-quick-spend" type="submit" class="px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg transition">Add to Tally</button>
+        </div>
+      </div>
+    </form>
+
+    <!-- Main Meter -->
+    <div class="space-y-2">
+      <div class="flex items-baseline justify-between gap-2">
+        <div>
+          <span class="text-2xl font-mono font-bold ${heroColor}">
+            ${isOver ? 'Over by ' + formatCurrency(Math.abs(sts.remaining)) : formatCurrency(sts.remaining) + ' left'}
+          </span>
+          <span class="text-xs text-slate-400 ml-2">in ${escapeHtml(sts.activeMonth)}</span>
+        </div>
+        <div class="text-xs font-mono text-slate-300">
+          ${formatCurrency(sts.spent)} / ${formatCurrency(sts.monthlyCap)} (${sts.pctUsed.toFixed(0)}%)
+        </div>
+      </div>
+      <div class="h-3 w-full rounded-full bg-slate-800 overflow-hidden">
+        <div class="${barColor} h-full rounded-full transition-all duration-300" style="width:${clampedPct.toFixed(1)}%"></div>
+      </div>
+      ${sts.excludedTotal > 0 ? `<p class="text-[11px] text-slate-400">Auto-excluded <span class="font-mono text-slate-300">${formatCurrency(sts.excludedTotal)}</span> in fixed/sinking-fund charges (${sts.excludedFixed.map((x) => escapeHtml(x.merchant)).join(', ')}) so they don't eat your everyday cap.</p>` : ''}
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">${catPills}</div>
+    ${recentListHtml}
+    ${sinkingHtml}
+  `;
+}

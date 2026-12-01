@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="referrer" content="no-referrer" />
+  <title>MyPFC — Private Finance Console</title>
+  <meta name="theme-color" content="#0b0f19" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="MyPFC" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="./icons/favicon-16x16.png" />
+  <link rel="shortcut icon" href="./icons/favicon.ico" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <link rel="stylesheet" href="./css/styles.css?v=20261201" />
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
+
+  <!-- 1. Plain Login Gate (Zero financial data rendered before Google auth) -->
+  <main id="login-screen" class="min-h-screen flex items-center justify-center p-4">
+    <div class="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-8 text-center fade-in">
+      <img src="./icons/icon-192.png" alt="MyPFC" class="mx-auto w-14 h-14 rounded-2xl shadow-lg border border-slate-700/60 mb-5" />
+      <h1 class="text-xl font-semibold tracking-tight text-white">Private Finance Console</h1>
+      <p class="text-sm text-slate-400 mt-1.5 mb-7">
+        Authorized Google account required.
+      </p>
+
+      <button
+        id="btn-google-signin"
+        type="button"
+        class="w-full flex items-center justify-center gap-3 bg-white hover:bg-slate-100 active:bg-slate-200 text-slate-900 font-medium text-sm py-3 px-4 rounded-xl transition shadow-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 focus:ring-offset-slate-900"
+      >
+        <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.55-5.17 3.55-8.65z"/>
+          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.94-2.9l-3.88-3c-1.07.72-2.45 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.09A12 12 0 0 0 12 24z"/>
+          <path fill="#FBBC05" d="M5.28 14.3a7.2 7.2 0 0 1 0-4.6V6.61H1.28a12 12 0 0 0 0 10.78l4-3.09z"/>
+          <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.09c.95-2.84 3.6-4.95 6.72-4.95z"/>
+        </svg>
+        <span id="signin-btn-label">Sign in with Google</span>
+      </button>
+
+      <div id="login-error" class="hidden mt-4 text-xs text-rose-300 bg-rose-950/60 border border-rose-800/70 rounded-lg p-3 text-left"></div>
+    </div>
+  </main>
+
+  <!-- 2. Authenticated App Shell -->
+  <div id="app-shell" class="hidden min-h-screen flex flex-col">
+    <header class="sticky top-0 z-30 bg-slate-900/90 backdrop-blur border-b border-slate-800">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <img src="./icons/icon-192.png" alt="MyPFC" class="w-9 h-9 rounded-lg border border-slate-700/60 shrink-0" />
+          <div class="min-w-0">
+            <h1 class="text-sm sm:text-base font-semibold text-white truncate">Personal Finance Console</h1>
+            <p id="user-email-badge" class="text-[11px] text-slate-400 truncate"></p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <button
+            id="btn-sync"
+            type="button"
+            class="inline-flex items-center gap-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-lg border border-slate-700 transition"
+          >
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+            <span class="hidden sm:inline">Sync</span>
+          </button>
+          <a
+            id="link-open-sheet"
+            href="https://docs.google.com/spreadsheets/"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex items-center gap-1.5 text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-2 rounded-lg border border-slate-700 transition"
+          >
+            <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+            <span class="hidden sm:inline">Sheet</span>
+          </a>
+          <button
+            id="btn-signout"
+            type="button"
+            class="inline-flex items-center gap-1.5 text-xs font-medium bg-rose-950/60 hover:bg-rose-900/70 text-rose-200 px-3 py-2 rounded-lg border border-rose-800/70 transition"
+          >
+            <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+            <span class="hidden sm:inline">Sign Out</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 flex-1 space-y-6">
+      <!-- Top KPI Strip (All calculated live in-app) -->
+      <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs text-slate-400 font-medium">Monthly Income</p>
+            <button id="btn-income-history" type="button" class="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300/90 hover:text-emerald-200 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/25 px-2 py-0.5 rounded-md transition" title="View primary income history">
+              <i data-lucide="history" class="w-3 h-3"></i>
+              <span>History</span>
+            </button>
+          </div>
+          <p id="kpi-income" class="text-xl sm:text-2xl font-bold text-emerald-300 mt-1">--</p>
+          <p id="kpi-margin" class="text-xs text-slate-400 mt-0.5">-- vs fixed</p>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <p class="text-xs text-slate-400 font-medium">Monthly Outflow</p>
+          <p id="kpi-outflow" class="text-xl sm:text-2xl font-bold text-white mt-1">--</p>
+          <p id="kpi-outflow-annual" class="text-xs text-slate-400 mt-0.5">-- / yr</p>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <p class="text-xs text-slate-400 font-medium">0% APR Promo Debt</p>
+          <p id="kpi-promo-debt" class="text-xl sm:text-2xl font-bold text-amber-300 mt-1">--</p>
+          <p id="kpi-promo-monthly" class="text-xs text-slate-400 mt-0.5">-- target / mo</p>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
+          <p class="text-xs text-slate-400 font-medium">Monthly CC Autopays</p>
+          <p id="kpi-cc-autopay" class="text-xl sm:text-2xl font-bold text-indigo-300 mt-1">--</p>
+          <p id="kpi-sync-time" class="text-xs text-slate-400 mt-0.5">Not synced</p>
+        </div>
+      </section>
+
+      <!-- Scalable Action Items / To-Do Alert Strip -->
+      <section id="action-items-banner" class="hidden bg-slate-900 border border-indigo-500/35 rounded-xl p-4 space-y-3"></section>
+
+      <!-- Tab Navigation -->
+      <nav class="flex items-center gap-2 border-b border-slate-800 pb-px overflow-x-auto" aria-label="Dashboard tabs">
+        <button data-tab="projector" type="button" class="tab-btn whitespace-nowrap px-4 py-2.5 text-sm font-medium border-b-2 border-indigo-500 text-white transition">
+          Cash Flow &amp; Reserves
+        </button>
+        <button data-tab="bills" type="button" class="tab-btn whitespace-nowrap px-4 py-2.5 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition">
+          Monthly Buckets
+        </button>
+        <button data-tab="cards" type="button" class="tab-btn whitespace-nowrap px-4 py-2.5 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition">
+          Credit Cards &amp; 0% APR
+        </button>
+        <button data-tab="rewards" type="button" class="tab-btn whitespace-nowrap px-4 py-2.5 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition">
+          Best Card
+        </button>
+        <button data-tab="mortgage" type="button" class="tab-btn whitespace-nowrap px-4 py-2.5 text-sm font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition">
+          Mortgage &amp; Savings
+        </button>
+      </nav>
+
+      <!-- Loading Indicator -->
+      <div id="app-loading" class="hidden py-16 text-center">
+        <div class="inline-flex items-center gap-2.5 text-sm text-slate-300 bg-slate-900 border border-slate-800 px-4 py-2.5 rounded-xl">
+          <i data-lucide="loader-2" class="w-4 h-4 animate-spin text-indigo-400"></i>
+          <span>Reading live database tabs from Google Sheets...</span>
+        </div>
+      </div>
+
+      <!-- TAB 1: PRIMARY CHECKING CASH-FLOW & RESERVE PROJECTOR -->
+      <section id="panel-projector" class="space-y-4">
+        <!-- Controls Bar -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 class="text-sm font-semibold text-white">Primary Checking Cash-Flow Projector</h2>
+              <p class="text-xs text-slate-400">Projects paychecks, recurring bills, and card autopays to calculate reserve transfers.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+              <div class="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
+                <span class="text-xs text-slate-400">Checking Bal:</span>
+                <span id="proj-checking-bal" class="text-sm font-mono font-semibold text-white">--</span>
+                <button id="btn-edit-checking-bal" type="button" class="text-xs font-medium text-indigo-400 hover:text-indigo-300 ml-1">Edit</button>
+              </div>
+              <div class="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5">
+                <label for="input-cushion" class="text-xs text-slate-400">Cushion $</label>
+                <input id="input-cushion" type="number" step="50" min="0" value="500" class="w-20 bg-transparent text-sm font-mono text-white focus:outline-none text-right" />
+              </div>
+              <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-xs">
+                <button data-horizon="30" type="button" class="horizon-btn px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-white transition">30d</button>
+                <button data-horizon="45" type="button" class="horizon-btn px-2.5 py-1 rounded-md font-medium bg-indigo-600 text-white transition">45d</button>
+                <button data-horizon="60" type="button" class="horizon-btn px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-white transition">60d</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- CIT Transfer Recommendation Banner -->
+          <div id="cit-recommendation-banner" class="rounded-xl p-4 border"></div>
+        </div>
+
+        <!-- Day-by-Day Timeline -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+          <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
+            <h3 class="text-sm font-semibold text-white">Projected Checking Timeline</h3>
+            <span id="proj-summary-counts" class="text-xs text-slate-400"></span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400 bg-slate-900/60">
+                  <th class="py-3 px-4">Date</th>
+                  <th class="py-3 px-4">Item</th>
+                  <th class="py-3 px-4 hidden sm:table-cell">Type</th>
+                  <th class="py-3 px-4 text-right">Amount</th>
+                  <th class="py-3 px-4 text-right">Projected Bal</th>
+                </tr>
+              </thead>
+              <tbody id="projector-tbody" class="divide-y divide-slate-800/70"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: MONTHLY BUCKETS -->
+      <section id="panel-bills" class="hidden space-y-4">
+        <!-- Live Monthly Safe-to-Spend Meter & Sinking Funds -->
+        <div id="safe-to-spend-card" class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4"></div>
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5 space-y-3.5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-sm font-semibold text-white">Monthly Cost Buckets</h2>
+              <p class="text-xs text-slate-400">Click any bucket to peek inside and edit individual bills in the Bills tab.</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="btn-toggle-expand-all" type="button" class="text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-lg transition">
+                Expand all
+              </button>
+              <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-xs">
+                <button id="btn-view-buckets" type="button" class="px-2.5 py-1 rounded-md font-medium bg-indigo-600 text-white transition">Buckets</button>
+                <button id="btn-view-list" type="button" class="px-2.5 py-1 rounded-md font-medium text-slate-400 hover:text-white transition">All Bills</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <div id="allocation-bar" class="h-2.5 w-full rounded-full bg-slate-800 overflow-hidden flex gap-0.5"></div>
+            <div id="allocation-legend" class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400"></div>
+          </div>
+        </div>
+
+        <div id="bills-buckets-container" class="space-y-3"></div>
+
+        <div id="bills-flat-container" class="hidden bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400 bg-slate-900/60">
+                  <th class="py-3 px-4">Provider</th>
+                  <th class="py-3 px-4 hidden md:table-cell">Category</th>
+                  <th class="py-3 px-4 hidden lg:table-cell">Due / Cadence</th>
+                  <th class="py-3 px-4 text-right">Per-Cycle</th>
+                  <th class="py-3 px-4 text-right">Monthly Eq.</th>
+                  <th class="py-3 px-4 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="bills-tbody" class="divide-y divide-slate-800/70"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: CREDIT CARDS & 0% APR -->
+      <section id="panel-cards" class="hidden space-y-5">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+          <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800">
+            <h2 class="text-sm font-semibold text-white">0% APR Promotional Balances</h2>
+            <p class="text-xs text-slate-400">Countdown months use your 15-day safety buffer and recalculate live each day.</p>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400 bg-slate-900/60">
+                  <th class="py-3 px-4">Card</th>
+                  <th class="py-3 px-4 text-right">Balance</th>
+                  <th class="py-3 px-4">Expires</th>
+                  <th class="py-3 px-4 text-right">Mos Left</th>
+                  <th class="py-3 px-4 text-right">Target / Mo</th>
+                  <th class="py-3 px-4 text-right hidden sm:table-cell">Autopay</th>
+                  <th class="py-3 px-4 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="promo-cards-tbody" class="divide-y divide-slate-800/70"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+          <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800">
+            <h2 class="text-sm font-semibold text-white">Standard Credit Cards (Due Dates &amp; Autopays)</h2>
+            <p class="text-xs text-slate-400">Sorted by monthly due day. Update Next Autopay whenever a new statement posts.</p>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400 bg-slate-900/60">
+                  <th class="py-3 px-4">Card</th>
+                  <th class="py-3 px-4">Due Day</th>
+                  <th class="py-3 px-4 hidden md:table-cell">Autopay Rule</th>
+                  <th class="py-3 px-4 text-right">Balance</th>
+                  <th class="py-3 px-4 text-right">Next Autopay</th>
+                  <th class="py-3 px-4 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="other-cards-tbody" class="divide-y divide-slate-800/70"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: MORTGAGE & CANCELED SAVINGS -->
+
+      <!-- TAB 4: BEST CARD / REWARDS LOOKUP (Calm 3-Block Layout) -->
+      <section id="panel-rewards" class="hidden space-y-5">
+        <!-- Block 1: 5-Button "At the Register" Quick-Pick -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold text-white">At the Register — Quick Pick</h2>
+              <p class="text-xs text-slate-400">Tap where you are spending to see your #1 card and real merchant examples.</p>
+            </div>
+            <button id="btn-toggle-all-rewards" type="button" class="text-xs font-medium text-indigo-400 hover:text-indigo-300 transition">
+              Show all 14 categories
+            </button>
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <button data-quick-cat="dining" type="button" class="quick-cat-btn flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold border transition">
+              <i data-lucide="utensils" class="w-4 h-4 shrink-0"></i>
+              <span>Dining &amp; Fast Food</span>
+            </button>
+            <button data-quick-cat="groceries" type="button" class="quick-cat-btn flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold border transition">
+              <i data-lucide="shopping-cart" class="w-4 h-4 shrink-0"></i>
+              <span>Groceries</span>
+            </button>
+            <button data-quick-cat="gas" type="button" class="quick-cat-btn flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold border transition">
+              <i data-lucide="fuel" class="w-4 h-4 shrink-0"></i>
+              <span>Gas</span>
+            </button>
+            <button data-quick-cat="online" type="button" class="quick-cat-btn flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold border transition">
+              <i data-lucide="shopping-bag" class="w-4 h-4 shrink-0"></i>
+              <span>Online / Amazon</span>
+            </button>
+            <button data-quick-cat="other" type="button" class="quick-cat-btn col-span-2 sm:col-span-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold border transition">
+              <i data-lucide="sparkles" class="w-4 h-4 shrink-0"></i>
+              <span>Everything Else</span>
+            </button>
+          </div>
+
+          <!-- Single Calm Answer Spotlight -->
+          <div id="rewards-spotlight" class="space-y-3"></div>
+
+          <!-- Optional Full 14-Category Matrix (Hidden by default to prevent overwhelm) -->
+          <div id="rewards-all-wrapper" class="hidden pt-3 border-t border-slate-800 space-y-3">
+            <div class="relative">
+              <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+              <input
+                id="input-rewards-search"
+                type="search"
+                placeholder="Filter categories..."
+                class="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl pl-10 pr-4 py-2 text-xs text-white placeholder-slate-500 focus:outline-none transition"
+              />
+            </div>
+            <div id="rewards-grid" class="grid grid-cols-1 md:grid-cols-2 gap-3"></div>
+          </div>
+        </div>
+
+        <!-- Block 2: Goal & Cap Progress Strip -->
+        <div id="rewards-caps-strip" class="grid grid-cols-1 md:grid-cols-2 gap-3.5"></div>
+
+        <!-- Block 3: Per-Card Transaction Drill-Down ("Inspect a Card") -->
+        <div class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-sm font-semibold text-white">Inspect a Card (90-Day Audit)</h2>
+              <p class="text-xs text-slate-400">See every transaction on a card and which purchases from other cards should move here. Partial 2026 window (Sep–Nov); full-year tracking starts Jan 2027.</p>
+            </div>
+            <span id="audit-missed-badge" class="text-xs font-medium px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-200 border border-amber-500/30"></span>
+          </div>
+
+          <div id="audit-card-pills" class="flex flex-wrap items-center gap-2"></div>
+          <div id="audit-card-detail" class="space-y-4"></div>
+        </div>
+      </section>
+
+      <section id="panel-mortgage" class="hidden space-y-5">
+        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+          <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800">
+            <h2 class="text-sm font-semibold text-white">Mortgage Schedule</h2>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400 bg-slate-900/60">
+                  <th class="py-3 px-4">Period</th>
+                  <th class="py-3 px-4">Timeline</th>
+                  <th class="py-3 px-4">Rate</th>
+                  <th class="py-3 px-4 text-right">Borrower P&amp;I</th>
+                  <th class="py-3 px-4 text-right hidden sm:table-cell">Escrow</th>
+                  <th class="py-3 px-4 text-right">Total / Mo</th>
+                </tr>
+              </thead>
+              <tbody id="mortgage-schedule-tbody" class="divide-y divide-slate-800/70"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+          <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex items-center justify-between">
+            <h2 class="text-sm font-semibold text-white">Canceled Fees &amp; Subscriptions Log</h2>
+            <span id="canceled-savings-badge" class="text-xs font-mono text-emerald-300"></span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400 bg-slate-900/60">
+                  <th class="py-3 px-4">Item</th>
+                  <th class="py-3 px-4 hidden sm:table-cell">Status</th>
+                  <th class="py-3 px-4 text-right">Saved / Mo</th>
+                </tr>
+              </thead>
+              <tbody id="canceled-tbody" class="divide-y divide-slate-800/70"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- 3. Universal Edit Modal (Bills, Credit Cards, or Account Balance) -->
+  <div id="edit-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-6 max-h-[90vh] overflow-y-auto fade-in">
+      <div class="flex items-center justify-between mb-4">
+        <h3 id="edit-modal-title" class="text-base font-semibold text-white">Edit Record</h3>
+        <button id="btn-close-edit" type="button" class="text-slate-400 hover:text-white p-1 rounded-lg">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+
+      <form id="edit-form" class="space-y-4">
+        <div id="quick-pay-group" class="hidden bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-2">
+          <label for="input-payment-made" class="block text-xs font-medium text-indigo-300">Quick Log Payment (subtracts from balance)</label>
+          <div class="flex gap-2">
+            <input id="input-payment-made" type="number" step="0.01" min="0" placeholder="e.g. 500.00" class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500" />
+            <button id="btn-apply-payment" type="button" class="px-3 py-2 text-xs font-medium bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition">Apply</button>
+          </div>
+        </div>
+
+        <div>
+          <label id="label-amount" for="input-amount" class="block text-xs font-medium text-slate-300 mb-1">Amount ($)</label>
+          <input id="input-amount" type="number" step="0.01" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500" required />
+        </div>
+
+        <div id="field-autopay-group" class="hidden grid grid-cols-2 gap-3">
+          <div>
+            <label for="input-next-autopay" class="block text-xs font-medium text-slate-300 mb-1">Next Autopay ($)</label>
+            <input id="input-next-autopay" type="number" step="0.01" min="0" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500" />
+          </div>
+          <div>
+            <label for="input-due-day" class="block text-xs font-medium text-slate-300 mb-1">Due Day (1–31)</label>
+            <input id="input-due-day" type="number" min="1" max="31" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500" />
+          </div>
+        </div>
+
+        <div id="field-expires-group" class="hidden">
+          <label for="input-expires" class="block text-xs font-medium text-slate-300 mb-1">0% Promo Expires (YYYY-MM-DD)</label>
+          <input id="input-expires" type="date" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500" />
+        </div>
+
+        <div id="field-status-group">
+          <label for="input-status" class="block text-xs font-medium text-slate-300 mb-1">Status</label>
+          <input id="input-status" type="text" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500" />
+        </div>
+
+        <div id="field-notes-group">
+          <label for="input-notes" class="block text-xs font-medium text-slate-300 mb-1">Notes</label>
+          <textarea id="input-notes" rows="2" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500"></textarea>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-2">
+          <button id="btn-cancel-edit" type="button" class="px-4 py-2 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg transition">Cancel</button>
+          <button id="btn-save-edit" type="submit" class="px-4 py-2 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg transition">Save to Google Sheets</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 3b. Price & Rate History Modal -->
+  <div id="history-modal" class="hidden fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-2xl bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto fade-in space-y-5">
+      <div class="flex items-start justify-between gap-3">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <i data-lucide="trending-up" class="w-4 h-4 text-sky-400 shrink-0"></i>
+            <h3 id="history-modal-title" class="text-base font-semibold text-white truncate">Price &amp; Rate History</h3>
+          </div>
+          <p id="history-modal-subtitle" class="text-xs text-slate-400 mt-0.5"></p>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button id="btn-toggle-log-history" type="button" class="inline-flex items-center gap-1 text-xs font-medium text-indigo-300 hover:text-white bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 px-2.5 py-1.5 rounded-lg transition">
+            <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+            <span>Log Entry</span>
+          </button>
+          <button id="btn-close-history" type="button" class="text-slate-400 hover:text-white p-1 rounded-lg">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Optional Quick-Add Form for logging future rate changes or paychecks -->
+      <form id="history-log-form" class="hidden bg-slate-950/80 border border-slate-800 rounded-xl p-4 space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label for="hist-input-date" class="block text-[11px] font-medium text-slate-400 mb-1">Effective Date</label>
+            <input id="hist-input-date" type="date" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500" required />
+          </div>
+          <div>
+            <label for="hist-input-amount" class="block text-[11px] font-medium text-slate-400 mb-1">Amount ($)</label>
+            <input id="hist-input-amount" type="number" step="0.01" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500" required />
+          </div>
+          <div>
+            <label for="hist-input-event" class="block text-[11px] font-medium text-slate-400 mb-1">Event Type</label>
+            <select id="hist-input-event" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500">
+              <option value="Rate Change">Rate Change</option>
+              <option value="Monthly Bill">Monthly Bill</option>
+              <option value="Annual Renewal">Annual Renewal</option>
+              <option value="Paycheck">Paycheck</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label for="hist-input-notes" class="block text-[11px] font-medium text-slate-400 mb-1">Notes (optional)</label>
+          <input id="hist-input-notes" type="text" placeholder="e.g. 2027 HOA budget adjustment or COLA raise" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500" />
+        </div>
+        <div class="flex items-center justify-end gap-2">
+          <button id="btn-cancel-log-history" type="button" class="px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg transition">Cancel</button>
+          <button id="btn-save-log-history" type="submit" class="px-3 py-1.5 text-xs font-medium text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg transition">Save to Rate_History</button>
+        </div>
+      </form>
+
+      <div id="history-modal-body" class="space-y-4"></div>
+    </div>
+  </div>
+
+
+  <!-- Toast -->
+  <div id="toast" class="hidden fixed bottom-5 right-5 z-50 max-w-sm bg-slate-800 border border-slate-700 text-slate-100 text-xs font-medium px-4 py-3 rounded-xl shadow-xl fade-in"></div>
+
+  <script type="module" src="./js/app.js?v=20261201"></script>
+</body>
+</html>
