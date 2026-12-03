@@ -1,6 +1,6 @@
-import { loadConfig } from './config.js?v=20261201';
-import { requestGoogleToken, verifyAuthorizedUser, revokeGoogleToken } from './auth.js?v=20261201';
-import { fetchAllSheetData, batchUpdateCells, appendRow } from './sheets.js?v=20261201';
+import { loadConfig } from './config.js?v=20261202';
+import { requestGoogleToken, verifyAuthorizedUser, revokeGoogleToken } from './auth.js?v=20261202';
+import { fetchAllSheetData, batchUpdateCells, appendRow } from './sheets.js?v=20261202';
 import {
   groupBillsIntoBuckets,
   renderKpis,
@@ -14,7 +14,7 @@ import {
   getHistoryForItem,
   renderHistoryModal,
   refreshIcons
-} from './ui.js?v=20261201';
+} from './ui.js?v=20261202';
 
 const state = {
   config: loadConfig(),

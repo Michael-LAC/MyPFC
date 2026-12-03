@@ -1,4 +1,4 @@
-import { SCOPES } from './config.js?v=20261201';
+import { SCOPES } from './config.js?v=20261202';
 
 async function sha256Hex(text) {
   const bytes = new TextEncoder().encode(text);

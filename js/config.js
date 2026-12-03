@@ -7,7 +7,7 @@ export const DEFAULT_CONFIG = {
 export const SCOPES = 'https://www.googleapis.com/auth/spreadsheets openid email profile';
 
 export const SHEET_RANGES = [
-  'Bills!A2:I200',
+  'Bills!A2:J200',
   'Credit_Cards!A2:M100',
   'Income!A2:G50',
   'Accounts!A2:G50',

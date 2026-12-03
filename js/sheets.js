@@ -1,4 +1,4 @@
-import { SHEET_RANGES } from './config.js?v=20261201';
+import { SHEET_RANGES } from './config.js?v=20261202';
 
 function parseNum(val) {
   const cleaned = String(val ?? '').replace(/[^0-9.-]/g, '');
@@ -154,7 +154,8 @@ function parseBills(rows) {
       dueDayOrAnchor: parseSheetDate(r[5]),
       perCycleAmount: parseNum(r[6]),
       status: String(r[7] ?? '').trim(),
-      notes: String(r[8] ?? '').trim()
+      notes: String(r[8] ?? '').trim(),
+      lastDraftDate: parseSheetDate(r[9])
     }))
     .filter((b) => b.provider);
 }

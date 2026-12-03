@@ -1,4 +1,4 @@
-import { BUCKET_DEFS } from './config.js?v=20261201';
+import { BUCKET_DEFS } from './config.js?v=20261202';
 import {
   monthlyEquivalent,
   computePromoMonthsLeft,
@@ -7,7 +7,7 @@ import {
   projectCashFlow,
   isSeasonalUtility,
   forecastSeasonalUtilityAmount
-} from './projector.js?v=20261201';
+} from './projector.js?v=20261202';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -249,6 +249,7 @@ export function renderProjectorTab(state) {
           <td class="py-2.5 px-4 text-white font-medium">
             <div class="flex items-center gap-2 flex-wrap">
               <span>${escapeHtml(ev.label)}</span>
+              ${ev.inFlightBadge ? `<span class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-semibold ${ev.missingAch ? 'bg-rose-500/20 text-rose-200 border border-rose-500/40' : 'bg-amber-500/20 text-amber-200 border border-amber-500/40'}" title="${escapeHtml(ev.inFlightDetail)}">${escapeHtml(ev.inFlightBadge)}</span>` : ''}
               ${ev.seasonalBadge ? `<span class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-sky-500/15 text-sky-300 border border-sky-500/30" title="${escapeHtml(ev.seasonalDetail)}">${escapeHtml(ev.seasonalBadge)}</span>` : ''}
             </div>
           </td>

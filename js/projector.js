@@ -160,6 +160,36 @@ export function forecastSeasonalUtilityAmount(provider, targetYear, targetMonthI
   };
 }
 
+
+const IN_FLIGHT_LOOKBACK_DAYS = 7;
+const VERIFY_EARLY_GRACE_DAYS = 3;
+const MISSING_ACH_ESCALATION_DAYS = 5;
+
+function isVerifiedCleared(lastDraftIso, expectedDate) {
+  const cleared = parseIsoLocal(lastDraftIso);
+  if (!cleared) return false;
+  const earliestValid = addDays(expectedDate, -VERIFY_EARLY_GRACE_DAYS);
+  return cleared >= earliestValid;
+}
+
+function buildInFlightMeta(expectedDate, today) {
+  const daysLate = Math.round((today - expectedDate) / 86400000);
+  if (daysLate <= 0) return null;
+  const mLabel = MONTH_NAMES[expectedDate.getMonth()] || '';
+  const dueShort = `${mLabel} ${expectedDate.getDate()}`;
+  const isMissing = daysLate >= MISSING_ACH_ESCALATION_DAYS;
+  return {
+    inFlight: true,
+    missingAch: isMissing,
+    daysLate,
+    originalDueDate: toIsoDate(expectedDate),
+    inFlightBadge: isMissing ? `Missing ACH (Due ${dueShort})` : `In-Flight (Due ${dueShort})`,
+    inFlightDetail: isMissing
+      ? `Expected ${toIsoDate(expectedDate)} (${daysLate} days ago) with no 1:1 verified checking debit yet — check payee autopay.`
+      : `Expected ${toIsoDate(expectedDate)} (${daysLate}d ago); kept in projected balance until 1:1 verified cleared in checking.`
+  };
+}
+
 export function projectCashFlow({
   startingBalance,
   cushion = 500,
@@ -168,9 +198,10 @@ export function projectCashFlow({
   bills = [],
   cards = [],
   citTransfers = [],
-  rateHistory = []
+  rateHistory = [],
+  todayOverride = null
 }) {
-  const now = new Date();
+  const now = todayOverride ? new Date(todayOverride) : new Date();
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const end = addDays(start, horizonDays);
   const events = [];
@@ -218,7 +249,8 @@ export function projectCashFlow({
     });
   });
 
-  // 3. Direct Checking Bills
+  // 3. Direct Checking Bills (with 7-day 1:1 Verified In-Flight lookback)
+  const lookbackStart = addDays(start, -IN_FLIGHT_LOOKBACK_DAYS);
   bills.forEach((b) => {
     if (!b.hitsChecking || b.perCycleAmount <= 0) return;
     if (/canceled|will not|inactive/i.test(b.status)) return;
@@ -229,23 +261,33 @@ export function projectCashFlow({
     if ((cad.includes('biweekly') || cad.includes('weekly')) && anchor) {
       const step = cad.includes('biweekly') ? 14 : 7;
       let cur = new Date(anchor);
-      while (cur < start) cur = addDays(cur, step);
+      while (cur > lookbackStart) cur = addDays(cur, -step);
+      while (cur < lookbackStart) cur = addDays(cur, step);
       while (cur <= end) {
+        if (cur <= start && isVerifiedCleared(b.lastDraftDate, cur)) {
+          cur = addDays(cur, step);
+          continue;
+        }
+        const meta = cur < start ? buildInFlightMeta(cur, start) : null;
         events.push({
           kind: 'debit',
-          date: toIsoDate(cur),
+          date: cur < start ? toIsoDate(start) : toIsoDate(cur),
           label: b.provider,
           category: b.category || 'Bill',
-          amount: -Math.abs(b.perCycleAmount)
+          amount: -Math.abs(b.perCycleAmount),
+          ...(meta || {})
         });
         cur = addDays(cur, step);
       }
     } else if (cad.includes('month')) {
       const dueDom = parseInt(b.dueDayOrAnchor, 10);
       if (!dueDom) return;
-      for (let cursor = new Date(start); cursor <= end; cursor = addDays(cursor, 1)) {
+      for (let cursor = new Date(lookbackStart); cursor <= end; cursor = addDays(cursor, 1)) {
         const eom = lastDayOfMonth(cursor.getFullYear(), cursor.getMonth());
         if (cursor.getDate() === Math.min(dueDom, eom)) {
+          if (cursor <= start && isVerifiedCleared(b.lastDraftDate, cursor)) {
+            continue;
+          }
           const fc = forecastSeasonalUtilityAmount(
             b.provider,
             cursor.getFullYear(),
@@ -253,43 +295,55 @@ export function projectCashFlow({
             b.perCycleAmount,
             rateHistory
           );
+          const meta = cursor < start ? buildInFlightMeta(cursor, start) : null;
           events.push({
             kind: 'debit',
-            date: toIsoDate(cursor),
+            date: cursor < start ? toIsoDate(start) : toIsoDate(cursor),
             label: b.provider,
             category: b.category || 'Bill',
             amount: -Math.abs(fc.amount),
             seasonalBadge: fc.isSeasonal ? fc.badge : '',
-            seasonalDetail: fc.isSeasonal ? fc.detail : ''
+            seasonalDetail: fc.isSeasonal ? fc.detail : '',
+            ...(meta || {})
           });
         }
       }
     }
   });
 
-  // 4. Credit Card Autopays hitting Primary Checking
+  // 4. Credit Card Autopays hitting Primary Checking (with 7-day 1:1 Verified In-Flight lookback)
   cards.forEach((c) => {
     if (!c.hitsChecking || !c.dueDay) return;
     const payAmt = effectiveAutopayAmount(c);
     if (payAmt <= 0) return;
 
-    for (let cursor = new Date(start); cursor <= end; cursor = addDays(cursor, 1)) {
+    for (let cursor = new Date(lookbackStart); cursor <= end; cursor = addDays(cursor, 1)) {
       const eom = lastDayOfMonth(cursor.getFullYear(), cursor.getMonth());
       if (cursor.getDate() === Math.min(c.dueDay, eom)) {
+        if (cursor <= start && isVerifiedCleared(c.lastDraftDate, cursor)) {
+          continue;
+        }
+        const meta = cursor < start ? buildInFlightMeta(cursor, start) : null;
         events.push({
           kind: 'debit',
-          date: toIsoDate(cursor),
+          date: cursor < start ? toIsoDate(start) : toIsoDate(cursor),
           label: `${c.name} (•••• ${c.last4})`,
           category: c.isZeroApr ? '0% Card Autopay' : 'Card Autopay',
-          amount: -Math.abs(payAmt)
+          amount: -Math.abs(payAmt),
+          ...(meta || {})
         });
       }
     }
   });
 
-  // Sort chronologically; on same date put Payroll/CIT/Income before Debits
+  // Sort chronologically; on same date put Payroll/CIT/Income first, then In-Flight unverified drafts, then regular debits
   events.sort((a, b) => {
     if (a.date !== b.date) return a.date.localeCompare(b.date);
+    const rank = (ev) => (ev.amount >= 0 ? 0 : ev.inFlight ? 1 : 2);
+    if (rank(a) !== rank(b)) return rank(a) - rank(b);
+    if (a.inFlight && b.inFlight && a.originalDueDate !== b.originalDueDate) {
+      return a.originalDueDate.localeCompare(b.originalDueDate);
+    }
     return b.amount - a.amount;
   });
 
