@@ -76,7 +76,7 @@ export function isSeasonalUtility(provider) {
 export function forecastSeasonalUtilityAmount(provider, targetYear, targetMonthIdx, fallbackAmount, rateHistory) {
   const fallback = Math.abs(Number(fallbackAmount) || 0);
   if (!isSeasonalUtility(provider) || !Array.isArray(rateHistory) || !rateHistory.length) {
-    return { amount: fallback, isSeasonal: false, padPct: 0, badge: '', detail: '' };
+    return { amount: fallback, isSeasonal: false, isConfirmedBill: false, padPct: 0, badge: '', detail: '' };
   }
 
   const targetName = String(provider || '').trim().toLowerCase();
@@ -84,19 +84,41 @@ export function forecastSeasonalUtilityAmount(provider, targetYear, targetMonthI
     .filter((h) => h.itemName && h.itemName.toLowerCase() === targetName && /^\d{4}-\d{2}-\d{2}/.test(h.effectiveDate) && h.amount > 0)
     .map((h) => {
       const [y, m] = h.effectiveDate.split('-').map(Number);
-      return { year: y, monthIdx: m - 1, amount: Number(h.amount), date: h.effectiveDate };
+      return {
+        year: y,
+        monthIdx: m - 1,
+        amount: Number(h.amount),
+        date: h.effectiveDate,
+        eventType: h.eventType || ''
+      };
     });
 
   if (!entries.length) {
-    return { amount: fallback, isSeasonal: false, padPct: 0, badge: '', detail: '' };
+    return { amount: fallback, isSeasonal: false, isConfirmedBill: false, padPct: 0, badge: '', detail: '' };
+  }
+
+  const mLabel = MONTH_NAMES[targetMonthIdx] || '';
+
+  // Priority 0: Confirmed actual bill already logged in Rate_History for this exact year + month
+  const exactMonthEntries = entries
+    .filter((e) => e.year === targetYear && e.monthIdx === targetMonthIdx)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  if (exactMonthEntries.length > 0) {
+    const confirmed = exactMonthEntries[exactMonthEntries.length - 1];
+    return {
+      amount: confirmed.amount,
+      isSeasonal: false,
+      isConfirmedBill: true,
+      padPct: 0,
+      badge: 'Billed',
+      detail: `Confirmed bill for ${mLabel} ${targetYear} ($${confirmed.amount.toFixed(2)} on ${confirmed.date}) — seasonal estimate skipped`
+    };
   }
 
   // Group same-month prior-year entries (oldest -> newest)
   const sameMonth = entries
     .filter((e) => e.monthIdx === targetMonthIdx && e.year < targetYear)
     .sort((a, b) => a.year - b.year);
-
-  const mLabel = MONTH_NAMES[targetMonthIdx] || '';
 
   // Case A: 2+ prior years for this exact calendar month -> compute YoY CAGR, floor at +5%, cap at +25%
   if (sameMonth.length >= 2) {
@@ -110,6 +132,7 @@ export function forecastSeasonalUtilityAmount(provider, targetYear, targetMonthI
     return {
       amount,
       isSeasonal: true,
+      isConfirmedBill: false,
       padPct,
       badge: `Seasonal YoY (+${pctStr}%)`,
       detail: `${mLabel} ${yearsSpan}y YoY trend (${(cagr * 100).toFixed(1)}%/yr): ${mLabel} ${latest.year} $${latest.amount.toFixed(2)} + ${pctStr}% pad`
@@ -124,6 +147,7 @@ export function forecastSeasonalUtilityAmount(provider, targetYear, targetMonthI
     return {
       amount,
       isSeasonal: true,
+      isConfirmedBill: false,
       padPct,
       badge: 'Seasonal YoY (+5%)',
       detail: `${mLabel} ${prev.year} ($${prev.amount.toFixed(2)}) + 5% conservative pad`
@@ -142,6 +166,7 @@ export function forecastSeasonalUtilityAmount(provider, targetYear, targetMonthI
     return {
       amount,
       isSeasonal: true,
+      isConfirmedBill: false,
       padPct,
       badge: 'Seasonal Est (+5%)',
       detail: `No prior ${mLabel} data yet; shoulder-month est ($${base.toFixed(2)}) + 5% pad`
@@ -154,6 +179,7 @@ export function forecastSeasonalUtilityAmount(provider, targetYear, targetMonthI
   return {
     amount,
     isSeasonal: true,
+    isConfirmedBill: false,
     padPct,
     badge: 'Seasonal Est (+5%)',
     detail: `Current bill ($${fallback.toFixed(2)}) + 5% conservative pad`
@@ -273,6 +299,8 @@ export function projectCashFlow({
           kind: 'debit',
           date: cur < start ? toIsoDate(start) : toIsoDate(cur),
           label: b.provider,
+          billProvider: b.provider,
+          targetMonthIdx: cur.getMonth(),
           category: b.category || 'Bill',
           amount: -Math.abs(b.perCycleAmount),
           ...(meta || {})
@@ -300,10 +328,14 @@ export function projectCashFlow({
             kind: 'debit',
             date: cursor < start ? toIsoDate(start) : toIsoDate(cursor),
             label: b.provider,
+            billProvider: b.provider,
+            targetMonthIdx: cursor.getMonth(),
             category: b.category || 'Bill',
             amount: -Math.abs(fc.amount),
             seasonalBadge: fc.isSeasonal ? fc.badge : '',
             seasonalDetail: fc.isSeasonal ? fc.detail : '',
+            confirmedBillBadge: fc.isConfirmedBill ? fc.badge : '',
+            confirmedBillDetail: fc.isConfirmedBill ? fc.detail : '',
             ...(meta || {})
           });
         }

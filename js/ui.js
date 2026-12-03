@@ -1,4 +1,4 @@
-import { BUCKET_DEFS } from './config.js?v=20261202';
+import { BUCKET_DEFS } from './config.js?v=20261202b';
 import {
   monthlyEquivalent,
   computePromoMonthsLeft,
@@ -7,7 +7,7 @@ import {
   projectCashFlow,
   isSeasonalUtility,
   forecastSeasonalUtilityAmount
-} from './projector.js?v=20261202';
+} from './projector.js?v=20261202b';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -248,9 +248,17 @@ export function renderProjectorTab(state) {
           <td class="py-2.5 px-4 font-mono text-xs text-slate-300 whitespace-nowrap">${escapeHtml(ev.date)}</td>
           <td class="py-2.5 px-4 text-white font-medium">
             <div class="flex items-center gap-2 flex-wrap">
-              <span>${escapeHtml(ev.label)}</span>
+              ${
+                ev.billProvider
+                  ? `<button type="button" data-open-history="${escapeHtml(ev.billProvider)}" data-history-month="${ev.targetMonthIdx ?? ''}" class="group inline-flex items-center gap-1.5 text-left text-white hover:text-sky-300 transition" title="View past bills &amp; same-month YoY history">
+                       <span class="group-hover:underline underline-offset-2">${escapeHtml(ev.label)}</span>
+                       <i data-lucide="history" class="w-3 h-3 text-slate-500 group-hover:text-sky-300 transition shrink-0"></i>
+                     </button>`
+                  : `<span>${escapeHtml(ev.label)}</span>`
+              }
               ${ev.inFlightBadge ? `<span class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-semibold ${ev.missingAch ? 'bg-rose-500/20 text-rose-200 border border-rose-500/40' : 'bg-amber-500/20 text-amber-200 border border-amber-500/40'}" title="${escapeHtml(ev.inFlightDetail)}">${escapeHtml(ev.inFlightBadge)}</span>` : ''}
-              ${ev.seasonalBadge ? `<span class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-sky-500/15 text-sky-300 border border-sky-500/30" title="${escapeHtml(ev.seasonalDetail)}">${escapeHtml(ev.seasonalBadge)}</span>` : ''}
+              ${ev.confirmedBillBadge ? `<button type="button" data-open-history="${escapeHtml(ev.billProvider || ev.label)}" data-history-month="${ev.targetMonthIdx ?? ''}" class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition" title="${escapeHtml(ev.confirmedBillDetail)}">${escapeHtml(ev.confirmedBillBadge)}</button>` : ''}
+              ${ev.seasonalBadge ? `<button type="button" data-open-history="${escapeHtml(ev.billProvider || ev.label)}" data-history-month="${ev.targetMonthIdx ?? ''}" class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 transition" title="${escapeHtml(ev.seasonalDetail)}">${escapeHtml(ev.seasonalBadge)}</button>` : ''}
             </div>
           </td>
           <td class="py-2.5 px-4 hidden sm:table-cell">
@@ -908,6 +916,62 @@ function buildTrendSvg(entries, isIncome) {
   `;
 }
 
+const HIST_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function buildSameMonthSvg(monthEntries, isIncome, monthLabel) {
+  if (!monthEntries.length) return '';
+  const w = 560;
+  const h = 148;
+  const padL = 56;
+  const padR = 20;
+  const padT = 22;
+  const padB = 28;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  const vals = monthEntries.map((e) => e.amount);
+  const maxVal = Math.max(...vals, 1);
+  const yMax = maxVal * 1.18;
+  const midVal = yMax / 2;
+  const barColor = isIncome ? '#10b981' : '#38bdf8';
+
+  const count = monthEntries.length;
+  const slotW = plotW / Math.max(count, 1);
+  const barW = Math.min(56, Math.max(24, slotW * 0.48));
+
+  const bars = monthEntries
+    .map((e, i) => {
+      const cx = padL + slotW * i + slotW / 2;
+      const barH = Math.max(4, (e.amount / yMax) * plotH);
+      const x = cx - barW / 2;
+      const y = padT + plotH - barH;
+      const yr = e.effectiveDate.slice(0, 4);
+      return `
+        <g>
+          <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="5" fill="${barColor}" fill-opacity="0.78">
+            <title>${escapeHtml(monthLabel)} ${escapeHtml(yr)} (${escapeHtml(e.effectiveDate)}): ${formatCurrency(e.amount)}</title>
+          </rect>
+          <text x="${cx.toFixed(1)}" y="${(y - 6).toFixed(1)}" text-anchor="middle" fill="#e2e8f0" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">${formatCurrency(e.amount)}</text>
+          <text x="${cx.toFixed(1)}" y="${h - 7}" text-anchor="middle" fill="#94a3b8" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">${escapeHtml(monthLabel)} ${escapeHtml(yr)}</text>
+        </g>`;
+    })
+    .join('');
+
+  return `
+    <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+      <svg viewBox="0 0 ${w} ${h}" class="w-full h-36 sm:h-40 overflow-visible" role="img" aria-label="Same-month year-over-year chart">
+        <line x1="${padL}" y1="${padT}" x2="${w - padR}" y2="${padT}" stroke="#1e293b" stroke-dasharray="3 3" />
+        <line x1="${padL}" y1="${(padT + plotH / 2).toFixed(1)}" x2="${w - padR}" y2="${(padT + plotH / 2).toFixed(1)}" stroke="#1e293b" stroke-dasharray="3 3" />
+        <line x1="${padL}" y1="${padT + plotH}" x2="${w - padR}" y2="${padT + plotH}" stroke="#334155" />
+        <text x="${padL - 8}" y="${padT + 4}" text-anchor="end" fill="#94a3b8" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">${formatCurrency(yMax)}</text>
+        <text x="${padL - 8}" y="${(padT + plotH / 2 + 4).toFixed(1)}" text-anchor="end" fill="#64748b" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">${formatCurrency(midVal)}</text>
+        <text x="${padL - 8}" y="${padT + plotH + 3}" text-anchor="end" fill="#94a3b8" font-size="10" font-family="ui-monospace, SFMono-Regular, monospace">$0.00</text>
+        ${bars}
+      </svg>
+    </div>
+  `;
+}
+
 export function renderHistoryModal(state, itemName) {
   const titleEl = document.getElementById('history-modal-title');
   const subtitleEl = document.getElementById('history-modal-subtitle');
@@ -916,6 +980,7 @@ export function renderHistoryModal(state, itemName) {
 
   const entries = getHistoryForItem(state.rateHistory, itemName);
   const isIncome = entries.some((e) => /income/i.test(e.itemType)) || /payroll|salary|income/i.test(itemName);
+  const viewMode = state.historyViewMode === 'same_month' ? 'same_month' : 'chronological';
 
   titleEl.textContent = itemName + ' — History';
   subtitleEl.textContent = entries.length
@@ -947,36 +1012,153 @@ export function renderHistoryModal(state, itemName) {
   };
 
   const eventBadge = (ev) => {
+    if (/billed|upcoming/i.test(ev)) return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
     if (/rate change/i.test(ev)) return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
     if (/renewal/i.test(ev)) return 'bg-rose-500/15 text-rose-300 border-rose-500/30';
     if (/paycheck/i.test(ev)) return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
     return 'bg-slate-800 text-slate-300 border-slate-700';
   };
 
-  const rowsHtml = [...entries]
-    .reverse()
-    .map((e) => {
-      const signPct = e.deltaPct > 0 ? `+${e.deltaPct.toFixed(1)}%` : `${e.deltaPct.toFixed(1)}%`;
-      const srcHtml = /^https?:\/\//i.test(e.sourceLink)
-        ? `<a href="${safeHref(e.sourceLink)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-300 hover:text-indigo-200 underline underline-offset-2">Email<i data-lucide="external-link" class="w-3 h-3"></i></a>`
-        : `<span class="text-[11px] text-slate-500">${escapeHtml(e.sourceLink || 'Manual')}</span>`;
+  // Count records per calendar month (0..11) for Same-Month YoY mode
+  const monthCounts = Array(12).fill(0);
+  entries.forEach((e) => {
+    const m = parseInt(e.effectiveDate.slice(5, 7), 10) - 1;
+    if (m >= 0 && m < 12) monthCounts[m]++;
+  });
+  let selectedMonth = Number.isInteger(state.historySelectedMonth) ? state.historySelectedMonth : new Date().getMonth();
+  if (selectedMonth < 0 || selectedMonth > 11) selectedMonth = new Date().getMonth();
 
+  const sameMonthEntries = entries
+    .filter((e) => parseInt(e.effectiveDate.slice(5, 7), 10) - 1 === selectedMonth)
+    .sort((a, b) => a.effectiveDate.localeCompare(b.effectiveDate));
+
+  const renderSourceCell = (e) =>
+    /^https?:\/\//i.test(e.sourceLink)
+      ? `<a href="${safeHref(e.sourceLink)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-300 hover:text-indigo-200 underline underline-offset-2">Email<i data-lucide="external-link" class="w-3 h-3"></i></a>`
+      : `<span class="text-[11px] text-slate-500">${escapeHtml(e.sourceLink || 'Manual')}</span>`;
+
+  let chartAndTableHtml = '';
+
+  if (viewMode === 'same_month') {
+    const monthLabel = HIST_MONTHS[selectedMonth];
+    const monthPillsHtml = HIST_MONTHS.map((mName, idx) => {
+      const cnt = monthCounts[idx];
+      const active = idx === selectedMonth;
+      const cls = active
+        ? 'bg-sky-600 text-white border-sky-500'
+        : cnt > 0
+          ? 'bg-slate-950 text-slate-200 border-slate-700 hover:border-sky-500/60 hover:text-white'
+          : 'bg-slate-950/40 text-slate-500 border-slate-800/70 hover:text-slate-300';
       return `
-        <tr class="hover:bg-slate-800/40 transition">
-          <td class="py-2.5 px-3 font-mono text-xs text-slate-300 whitespace-nowrap">${escapeHtml(e.effectiveDate)}</td>
-          <td class="py-2.5 px-3">
-            <span class="inline-flex px-2 py-0.5 rounded-md text-[10px] font-medium border ${eventBadge(e.eventType)} whitespace-nowrap">${escapeHtml(e.eventType)}</span>
-            ${e.notes ? `<div class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(e.notes)}</div>` : ''}
-          </td>
-          <td class="py-2.5 px-3 text-right font-mono text-xs font-semibold text-white whitespace-nowrap">${formatCurrency(e.amount)}</td>
-          <td class="py-2.5 px-3 text-right font-mono text-xs ${deltaColor(e.delta)} whitespace-nowrap">
-            ${Math.abs(e.delta) < 0.005 ? '—' : `${formatCurrency(e.delta, true)} (${signPct})`}
-          </td>
-          <td class="py-2.5 px-3 text-right whitespace-nowrap">${srcHtml}</td>
-        </tr>
-      `;
-    })
-    .join('');
+        <button type="button" data-history-month-pick="${idx}" class="px-2.5 py-1 rounded-lg text-[11px] font-medium border transition ${cls}">
+          ${mName}${cnt > 0 ? ` <span class="opacity-75 font-mono">(${cnt})</span>` : ''}
+        </button>`;
+    }).join('');
+
+    const yoyRowsHtml = sameMonthEntries.length
+      ? [...sameMonthEntries]
+          .map((e, idx) => {
+            const prevSame = idx > 0 ? sameMonthEntries[idx - 1] : null;
+            const yoyDelta = prevSame ? e.amount - prevSame.amount : 0;
+            const yoyPct = prevSame && prevSame.amount > 0 ? (yoyDelta / prevSame.amount) * 100 : 0;
+            const yoyStr = prevSame
+              ? `${formatCurrency(yoyDelta, true)} (${yoyPct > 0 ? '+' : ''}${yoyPct.toFixed(1)}%)`
+              : 'Baseline yr';
+            return { e, prevSame, yoyDelta, yoyStr };
+          })
+          .reverse()
+          .map(
+            ({ e, prevSame, yoyDelta, yoyStr }) => `
+            <tr class="hover:bg-slate-800/40 transition">
+              <td class="py-2.5 px-3 font-mono text-xs text-slate-300 whitespace-nowrap">${escapeHtml(e.effectiveDate)}</td>
+              <td class="py-2.5 px-3">
+                <span class="inline-flex px-2 py-0.5 rounded-md text-[10px] font-medium border ${eventBadge(e.eventType)} whitespace-nowrap">${escapeHtml(e.eventType)}</span>
+                ${e.notes ? `<div class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(e.notes)}</div>` : ''}
+              </td>
+              <td class="py-2.5 px-3 text-right font-mono text-xs font-semibold text-white whitespace-nowrap">${formatCurrency(e.amount)}</td>
+              <td class="py-2.5 px-3 text-right font-mono text-xs ${prevSame ? deltaColor(yoyDelta) : 'text-slate-500'} whitespace-nowrap">${yoyStr}</td>
+              <td class="py-2.5 px-3 text-right whitespace-nowrap">${renderSourceCell(e)}</td>
+            </tr>`
+          )
+          .join('')
+      : `<tr><td colspan="5" class="py-6 px-3 text-center text-xs text-slate-400">No ${escapeHtml(monthLabel)} bills recorded yet. As future ${escapeHtml(monthLabel)} statements arrive, they will stack here by year.</td></tr>`;
+
+    const smAvg = sameMonthEntries.length
+      ? sameMonthEntries.reduce((s, e) => s + e.amount, 0) / sameMonthEntries.length
+      : 0;
+
+    chartAndTableHtml = `
+      <div class="space-y-3">
+        <div class="flex flex-wrap items-center gap-1.5">${monthPillsHtml}</div>
+        ${
+          sameMonthEntries.length
+            ? `<div class="flex flex-wrap items-center justify-between gap-2 text-xs bg-slate-950/60 border border-slate-800 rounded-lg px-3 py-2">
+                 <span class="text-slate-300"><strong class="text-white">${escapeHtml(monthLabel)}</strong> across ${sameMonthEntries.length} ${sameMonthEntries.length === 1 ? 'year' : 'years'}</span>
+                 <span class="font-mono text-sky-300">${escapeHtml(monthLabel)} Avg: ${formatCurrency(smAvg)}</span>
+               </div>
+               ${buildSameMonthSvg(sameMonthEntries, isIncome, monthLabel)}`
+            : ''
+        }
+        <div class="bg-slate-950/50 border border-slate-800 rounded-xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400 bg-slate-900/70">
+                  <th class="py-2.5 px-3">Date</th>
+                  <th class="py-2.5 px-3">Event &amp; Notes</th>
+                  <th class="py-2.5 px-3 text-right">Amount</th>
+                  <th class="py-2.5 px-3 text-right">YoY Change</th>
+                  <th class="py-2.5 px-3 text-right">Source</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-800/70">${yoyRowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+  } else {
+    const rowsHtml = [...entries]
+      .reverse()
+      .map((e) => {
+        const signPct = e.deltaPct > 0 ? `+${e.deltaPct.toFixed(1)}%` : `${e.deltaPct.toFixed(1)}%`;
+        return `
+          <tr class="hover:bg-slate-800/40 transition">
+            <td class="py-2.5 px-3 font-mono text-xs text-slate-300 whitespace-nowrap">${escapeHtml(e.effectiveDate)}</td>
+            <td class="py-2.5 px-3">
+              <span class="inline-flex px-2 py-0.5 rounded-md text-[10px] font-medium border ${eventBadge(e.eventType)} whitespace-nowrap">${escapeHtml(e.eventType)}</span>
+              ${e.notes ? `<div class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(e.notes)}</div>` : ''}
+            </td>
+            <td class="py-2.5 px-3 text-right font-mono text-xs font-semibold text-white whitespace-nowrap">${formatCurrency(e.amount)}</td>
+            <td class="py-2.5 px-3 text-right font-mono text-xs ${deltaColor(e.delta)} whitespace-nowrap">
+              ${Math.abs(e.delta) < 0.005 ? '—' : `${formatCurrency(e.delta, true)} (${signPct})`}
+            </td>
+            <td class="py-2.5 px-3 text-right whitespace-nowrap">${renderSourceCell(e)}</td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    chartAndTableHtml = `
+      ${buildTrendSvg(entries, isIncome)}
+      <div class="bg-slate-950/50 border border-slate-800 rounded-xl overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400 bg-slate-900/70">
+                <th class="py-2.5 px-3">Date</th>
+                <th class="py-2.5 px-3">Event &amp; Notes</th>
+                <th class="py-2.5 px-3 text-right">Amount</th>
+                <th class="py-2.5 px-3 text-right">Change</th>
+                <th class="py-2.5 px-3 text-right">Source</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/70">${rowsHtml}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
 
   bodyEl.innerHTML = `
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -1005,15 +1187,16 @@ export function renderHistoryModal(state, itemName) {
     ${(() => {
       if (!isSeasonalUtility(itemName)) return '';
       const now = new Date();
-      const cards = [1, 2, 3].map((offset) => {
+      const cards = [0, 1, 2].map((offset) => {
         const d = new Date(now.getFullYear(), now.getMonth() + offset, 1);
         const mName = d.toLocaleString('en-US', { month: 'short', year: 'numeric' });
         const fc = forecastSeasonalUtilityAmount(itemName, d.getFullYear(), d.getMonth(), latest.amount, state.rateHistory);
+        const isConfirmed = fc.isConfirmedBill;
         return `
-          <div class="bg-sky-950/35 border border-sky-500/25 rounded-xl p-2.5">
+          <div class="${isConfirmed ? 'bg-emerald-950/35 border-emerald-500/30' : 'bg-sky-950/35 border-sky-500/25'} border rounded-xl p-2.5">
             <div class="flex items-center justify-between gap-1">
-              <span class="text-[11px] font-medium text-sky-200">${escapeHtml(mName)}</span>
-              <span class="text-[10px] font-mono text-sky-300">+${(fc.padPct * 100).toFixed(0)}%</span>
+              <span class="text-[11px] font-medium ${isConfirmed ? 'text-emerald-200' : 'text-sky-200'}">${escapeHtml(mName)}</span>
+              <span class="text-[10px] font-mono ${isConfirmed ? 'text-emerald-300 font-semibold' : 'text-sky-300'}">${isConfirmed ? 'Billed' : '+' + (fc.padPct * 100).toFixed(0) + '% Est'}</span>
             </div>
             <div class="text-sm font-mono font-bold text-white mt-0.5">${formatCurrency(fc.amount)}</div>
             <div class="text-[10px] text-slate-400 mt-0.5 leading-tight">${escapeHtml(fc.detail)}</div>
@@ -1023,30 +1206,27 @@ export function renderHistoryModal(state, itemName) {
         <div class="space-y-1.5">
           <div class="text-[11px] font-medium text-sky-300 flex items-center gap-1.5">
             <i data-lucide="calendar-clock" class="w-3.5 h-3.5"></i>
-            <span>Next 3 Months Conservative Seasonal Forecast (min +5% or YoY trend)</span>
+            <span>Upcoming Bills &amp; Seasonal Forecast (uses confirmed email bill first, else seasonal est)</span>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">${cards}</div>
         </div>`;
     })()}
 
-    ${buildTrendSvg(entries, isIncome)}
-
-    <div class="bg-slate-950/50 border border-slate-800 rounded-xl overflow-hidden">
-      <div class="overflow-x-auto">
-        <table class="w-full text-left border-collapse text-xs">
-          <thead>
-            <tr class="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400 bg-slate-900/70">
-              <th class="py-2.5 px-3">Date</th>
-              <th class="py-2.5 px-3">Event &amp; Notes</th>
-              <th class="py-2.5 px-3 text-right">Amount</th>
-              <th class="py-2.5 px-3 text-right">Change</th>
-              <th class="py-2.5 px-3 text-right">Source</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-slate-800/70">${rowsHtml}</tbody>
-        </table>
+    <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+      <div class="inline-flex rounded-lg bg-slate-950 border border-slate-800 p-0.5 text-xs">
+        <button type="button" data-history-view="chronological" class="px-3 py-1.5 rounded-md font-medium transition ${viewMode === 'chronological' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}">
+          Chronological
+        </button>
+        <button type="button" data-history-view="same_month" class="px-3 py-1.5 rounded-md font-medium transition ${viewMode === 'same_month' ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}">
+          Same Month (YoY)
+        </button>
       </div>
+      <span class="text-[11px] text-slate-400">
+        ${viewMode === 'same_month' ? 'Compare the same calendar month across years' : 'All recorded bills &amp; payments in date order'}
+      </span>
     </div>
+
+    ${chartAndTableHtml}
   `;
 }
 

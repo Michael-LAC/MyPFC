@@ -1,6 +1,6 @@
-import { loadConfig } from './config.js?v=20261202';
-import { requestGoogleToken, verifyAuthorizedUser, revokeGoogleToken } from './auth.js?v=20261202';
-import { fetchAllSheetData, batchUpdateCells, appendRow } from './sheets.js?v=20261202';
+import { loadConfig } from './config.js?v=20261202b';
+import { requestGoogleToken, verifyAuthorizedUser, revokeGoogleToken } from './auth.js?v=20261202b';
+import { fetchAllSheetData, batchUpdateCells, appendRow } from './sheets.js?v=20261202b';
 import {
   groupBillsIntoBuckets,
   renderKpis,
@@ -14,7 +14,7 @@ import {
   getHistoryForItem,
   renderHistoryModal,
   refreshIcons
-} from './ui.js?v=20261202';
+} from './ui.js?v=20261202b';
 
 const state = {
   config: loadConfig(),
@@ -40,6 +40,8 @@ const state = {
   safeToSpendMonth: '',
   showQuickSpendForm: false,
   historyTarget: null,
+  historyViewMode: 'chronological',
+  historySelectedMonth: new Date().getMonth(),
   quickRewardCat: 'dining',
   showAllRewards: false,
   showAllTodos: false,
@@ -335,9 +337,13 @@ async function handleSaveEdit(e) {
   }
 }
 
-function openHistoryModal(itemName) {
+function openHistoryModal(itemName, monthIdx = null) {
   if (!itemName) return;
   state.historyTarget = itemName;
+  if (monthIdx !== null && monthIdx !== '' && Number.isFinite(Number(monthIdx))) {
+    const m = parseInt(monthIdx, 10);
+    if (m >= 0 && m <= 11) state.historySelectedMonth = m;
+  }
   const logForm = document.getElementById('history-log-form');
   if (logForm) logForm.classList.add('hidden');
   renderHistoryModal(state, itemName);
@@ -473,6 +479,11 @@ document.getElementById('projector-tbody').addEventListener('change', (e) => {
 });
 
 document.getElementById('projector-tbody').addEventListener('click', (e) => {
+  const histBtn = e.target.closest('[data-open-history]');
+  if (histBtn) {
+    openHistoryModal(histBtn.dataset.openHistory, histBtn.dataset.historyMonth);
+    return;
+  }
   const clearBtn = e.target.closest('[data-clear-cit]');
   if (clearBtn) {
     clearBtn.disabled = true;
@@ -628,6 +639,21 @@ document.getElementById('btn-cancel-log-history').addEventListener('click', () =
   document.getElementById('history-log-form').classList.add('hidden');
 });
 document.getElementById('history-log-form').addEventListener('submit', handleSaveHistoryEntry);
+document.getElementById('history-modal-body').addEventListener('click', (e) => {
+  const viewBtn = e.target.closest('[data-history-view]');
+  if (viewBtn && state.historyTarget) {
+    state.historyViewMode = viewBtn.dataset.historyView;
+    renderHistoryModal(state, state.historyTarget);
+    refreshIcons();
+    return;
+  }
+  const monthBtn = e.target.closest('[data-history-month-pick]');
+  if (monthBtn && state.historyTarget) {
+    state.historySelectedMonth = parseInt(monthBtn.dataset.historyMonthPick, 10);
+    renderHistoryModal(state, state.historyTarget);
+    refreshIcons();
+  }
+});
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !document.getElementById('history-modal').classList.contains('hidden')) {
     closeHistoryModal();

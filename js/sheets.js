@@ -1,4 +1,4 @@
-import { SHEET_RANGES } from './config.js?v=20261202';
+import { SHEET_RANGES } from './config.js?v=20261202b';
 
 function parseNum(val) {
   const cleaned = String(val ?? '').replace(/[^0-9.-]/g, '');
