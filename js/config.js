@@ -19,7 +19,8 @@ export const SHEET_RANGES = [
   'Transactions_Audit!A2:K500',
   'Rate_History!A2:I500',
   'Receipts!A2:H500',
-  'Card_Vault!A2:E100'
+  'Card_Vault!A2:E100',
+  'Checking_Ledger!A2:F2000'
 ];
 
 export const BUCKET_DEFS = [

@@ -1,4 +1,4 @@
-import { SHEET_RANGES } from './config.js?v=20261204b';
+import { SHEET_RANGES } from './config.js?v=20261204c';
 
 function parseNum(val) {
   const cleaned = String(val ?? '').replace(/[^0-9.-]/g, '');
@@ -98,7 +98,8 @@ export async function fetchAllSheetData(spreadsheetId, token, onUnauthorized) {
     transactionsAudit: parseTransactionsAudit(vr[9]?.values || []),
     rateHistory: parseRateHistory(vr[10]?.values || []),
     receipts: parseReceipts(vr[11]?.values || []),
-    cardVault: parseCardVault(vr[12]?.values || [])
+    cardVault: parseCardVault(vr[12]?.values || []),
+    checkingLedger: parseCheckingLedger(vr[13]?.values || [])
   };
 }
 
@@ -363,4 +364,18 @@ function parseCardVault(rows) {
       updatedAt: parseSheetDate(r[4])
     }))
     .filter((v) => v.cardName && v.encryptedPayload);
+}
+
+function parseCheckingLedger(rows) {
+  return rows
+    .map((r, idx) => ({
+      row: idx + 2,
+      date: parseSheetDate(r[0]),
+      type: String(r[1] ?? '').trim() || 'ACH',
+      description: String(r[2] ?? '').trim(),
+      withdrawal: parseNum(r[3]),
+      deposit: parseNum(r[4]),
+      runningBalance: parseNum(r[5])
+    }))
+    .filter((tx) => /^\d{4}-\d{2}-\d{2}$/.test(tx.date) && tx.description);
 }

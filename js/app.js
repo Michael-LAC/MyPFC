@@ -1,10 +1,12 @@
-import { loadConfig } from './config.js?v=20261204b';
-import { requestGoogleToken, verifyAuthorizedUser, revokeGoogleToken } from './auth.js?v=20261204b';
-import { fetchAllSheetData, batchUpdateCells, appendRow } from './sheets.js?v=20261204b';
+import { loadConfig } from './config.js?v=20261204c';
+import { requestGoogleToken, verifyAuthorizedUser, revokeGoogleToken } from './auth.js?v=20261204c';
+import { fetchAllSheetData, batchUpdateCells, appendRow } from './sheets.js?v=20261204c';
 import {
   groupBillsIntoBuckets,
   renderKpis,
   renderProjectorTab,
+  renderCheckingHistoryPanel,
+  groupCheckingHistory,
   renderSafeToSpendCard,
   renderBillsView,
   renderCardsTables,
@@ -15,8 +17,8 @@ import {
   renderHistoryModal,
   renderVaultTab,
   refreshIcons
-} from './ui.js?v=20261204b';
-import { encryptVaultPayload, decryptVaultPayload, cleanDigits } from './vault.js?v=20261204b';
+} from './ui.js?v=20261204c';
+import { encryptVaultPayload, decryptVaultPayload, cleanDigits } from './vault.js?v=20261204c';
 
 const state = {
   config: loadConfig(),
@@ -40,6 +42,13 @@ const state = {
   rateHistory: [],
   receipts: [],
   cardVault: [],
+  checkingLedger: [],
+  showCashFlowHistory: false,
+  historyLedgerYear: '',
+  expandedHistoryMonths: new Set(),
+  historyLedgerQuery: '',
+  stsShowTxns: true,
+  stsCategoryFilter: 'all',
   vaultPassphrase: null,
   decryptedVault: [],
   revealedVaultRows: new Set(),
@@ -87,6 +96,7 @@ function renderAll() {
   renderKpis(state);
   renderActionItemsBanner(state);
   renderProjectorTab(state);
+  renderCheckingHistoryPanel(state);
   renderSafeToSpendCard(state);
   renderBillsView(state);
   renderCardsTables(state);
@@ -286,6 +296,63 @@ document.getElementById('vault-cards-grid').addEventListener('click', async (e) 
     }
   }
 });
+
+// Cash Flow Historical Explorer Wiring
+const showHistoryCheckbox = document.getElementById('toggle-show-history');
+if (showHistoryCheckbox) {
+  showHistoryCheckbox.addEventListener('change', (e) => {
+    state.showCashFlowHistory = e.target.checked;
+    renderCheckingHistoryPanel(state);
+    refreshIcons();
+  });
+}
+
+const checkingHistoryPanel = document.getElementById('checking-history-panel');
+if (checkingHistoryPanel) {
+  checkingHistoryPanel.addEventListener('click', (e) => {
+    const yearBtn = e.target.closest('[data-history-year]');
+    if (yearBtn) {
+      state.historyLedgerYear = yearBtn.dataset.historyYear;
+      renderCheckingHistoryPanel(state);
+      refreshIcons();
+      return;
+    }
+    const monthBtn = e.target.closest('[data-toggle-history-month]');
+    if (monthBtn) {
+      const mk = monthBtn.dataset.toggleHistoryMonth;
+      if (state.expandedHistoryMonths.has(mk)) state.expandedHistoryMonths.delete(mk);
+      else state.expandedHistoryMonths.add(mk);
+      renderCheckingHistoryPanel(state);
+      refreshIcons();
+      return;
+    }
+    if (e.target.closest('#btn-history-expand-all')) {
+      const grouped = groupCheckingHistory(state.checkingLedger, state.rateHistory, state.historyLedgerQuery);
+      const activeYear = grouped.years.find((y) => y.year === state.historyLedgerYear) || grouped.years[0];
+      if (activeYear) {
+        const allOpen = activeYear.months.every((m) => state.expandedHistoryMonths.has(m.monthKey));
+        activeYear.months.forEach((m) => {
+          if (allOpen) state.expandedHistoryMonths.delete(m.monthKey);
+          else state.expandedHistoryMonths.add(m.monthKey);
+        });
+        renderCheckingHistoryPanel(state);
+        refreshIcons();
+      }
+    }
+  });
+  checkingHistoryPanel.addEventListener('input', (e) => {
+    if (e.target.id === 'input-history-search') {
+      state.historyLedgerQuery = e.target.value;
+      renderCheckingHistoryPanel(state);
+      refreshIcons();
+      const inp = document.getElementById('input-history-search');
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+    }
+  });
+}
 
 refreshIcons();
 }
@@ -670,6 +737,7 @@ document.getElementById('btn-edit-checking-bal').addEventListener('click', () =>
 document.getElementById('input-cushion').addEventListener('input', (e) => {
   state.cushion = Math.max(0, parseFloat(e.target.value) || 0);
   renderProjectorTab(state);
+  renderCheckingHistoryPanel(state);
   refreshIcons();
 });
 
@@ -677,6 +745,7 @@ document.querySelectorAll('.horizon-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     state.horizonDays = parseInt(btn.dataset.horizon, 10) || 45;
     renderProjectorTab(state);
+  renderCheckingHistoryPanel(state);
     refreshIcons();
   });
 });
@@ -875,6 +944,7 @@ document.addEventListener('keydown', (e) => {
 document.getElementById('safe-to-spend-card').addEventListener('change', (e) => {
   if (e.target.id === 'sts-month-select') {
     state.safeToSpendMonth = e.target.value;
+    state.stsCategoryFilter = 'all';
     renderSafeToSpendCard(state);
     refreshIcons();
   }
@@ -891,11 +961,81 @@ document.getElementById('safe-to-spend-card').addEventListener('click', (e) => {
     state.showQuickSpendForm = false;
     renderSafeToSpendCard(state);
     refreshIcons();
+    return;
+  }
+  if (e.target.closest('#btn-toggle-sts-txns')) {
+    state.stsShowTxns = !(state.stsShowTxns !== false);
+    renderSafeToSpendCard(state);
+    refreshIcons();
+    return;
+  }
+  const catBtn = e.target.closest('[data-sts-cat]');
+  if (catBtn) {
+    state.stsCategoryFilter = catBtn.dataset.stsCat || 'all';
+    renderSafeToSpendCard(state);
+    refreshIcons();
   }
 });
 
 document.getElementById('safe-to-spend-card').addEventListener('submit', (e) => {
   if (e.target.id === 'quick-spend-form') handleSaveQuickSpend(e);
 });
+
+// Cash Flow Historical Explorer Wiring
+const showHistoryCheckbox = document.getElementById('toggle-show-history');
+if (showHistoryCheckbox) {
+  showHistoryCheckbox.addEventListener('change', (e) => {
+    state.showCashFlowHistory = e.target.checked;
+    renderCheckingHistoryPanel(state);
+    refreshIcons();
+  });
+}
+
+const checkingHistoryPanel = document.getElementById('checking-history-panel');
+if (checkingHistoryPanel) {
+  checkingHistoryPanel.addEventListener('click', (e) => {
+    const yearBtn = e.target.closest('[data-history-year]');
+    if (yearBtn) {
+      state.historyLedgerYear = yearBtn.dataset.historyYear;
+      renderCheckingHistoryPanel(state);
+      refreshIcons();
+      return;
+    }
+    const monthBtn = e.target.closest('[data-toggle-history-month]');
+    if (monthBtn) {
+      const mk = monthBtn.dataset.toggleHistoryMonth;
+      if (state.expandedHistoryMonths.has(mk)) state.expandedHistoryMonths.delete(mk);
+      else state.expandedHistoryMonths.add(mk);
+      renderCheckingHistoryPanel(state);
+      refreshIcons();
+      return;
+    }
+    if (e.target.closest('#btn-history-expand-all')) {
+      const grouped = groupCheckingHistory(state.checkingLedger, state.rateHistory, state.historyLedgerQuery);
+      const activeYear = grouped.years.find((y) => y.year === state.historyLedgerYear) || grouped.years[0];
+      if (activeYear) {
+        const allOpen = activeYear.months.every((m) => state.expandedHistoryMonths.has(m.monthKey));
+        activeYear.months.forEach((m) => {
+          if (allOpen) state.expandedHistoryMonths.delete(m.monthKey);
+          else state.expandedHistoryMonths.add(m.monthKey);
+        });
+        renderCheckingHistoryPanel(state);
+        refreshIcons();
+      }
+    }
+  });
+  checkingHistoryPanel.addEventListener('input', (e) => {
+    if (e.target.id === 'input-history-search') {
+      state.historyLedgerQuery = e.target.value;
+      renderCheckingHistoryPanel(state);
+      refreshIcons();
+      const inp = document.getElementById('input-history-search');
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
+    }
+  });
+}
 
 refreshIcons();

@@ -1,5 +1,5 @@
-import { BUCKET_DEFS } from './config.js?v=20261204b';
-import { formatCardNumber, maskCardNumber } from './vault.js?v=20261204b';
+import { BUCKET_DEFS } from './config.js?v=20261204c';
+import { formatCardNumber, maskCardNumber } from './vault.js?v=20261204c';
 import {
   monthlyEquivalent,
   computePromoMonthsLeft,
@@ -8,7 +8,7 @@ import {
   projectCashFlow,
   isSeasonalUtility,
   forecastSeasonalUtilityAmount
-} from './projector.js?v=20261204b';
+} from './projector.js?v=20261204c';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -1330,12 +1330,20 @@ export function computeSafeToSpend(state, monthKey) {
       amount: t.amount,
       card: t.cardUsed,
       category: t.category || 'Other',
-      source: 'Audit'
+      itemsSummary: t.notes || '',
+      source: 'Audit',
+      sourceLink: ''
     });
   });
   (state.receipts || []).forEach((r) => {
     const key = `${r.date}|${Number(r.total).toFixed(2)}`;
-    if (!seen.has(key)) {
+    if (seen.has(key)) {
+      const existing = merged.find((m) => `${m.date}|${Number(m.amount).toFixed(2)}` === key);
+      if (existing) {
+        if (r.itemsSummary && !existing.itemsSummary) existing.itemsSummary = r.itemsSummary;
+        if (r.sourceLink && !existing.sourceLink) existing.sourceLink = r.sourceLink;
+      }
+    } else {
       seen.add(key);
       merged.push({
         date: r.date,
@@ -1343,7 +1351,9 @@ export function computeSafeToSpend(state, monthKey) {
         amount: r.total,
         card: r.paymentMethod || 'Card',
         category: r.category || 'Other',
-        source: r.source || 'Receipt'
+        itemsSummary: r.itemsSummary || '',
+        source: r.source || 'Receipt',
+        sourceLink: r.sourceLink || ''
       });
     }
   });
@@ -1471,30 +1481,112 @@ export function renderSafeToSpendCard(state) {
       </details>`
     : '';
 
-  const recentListHtml = sts.everyday.length
+  const activeCat = state.stsCategoryFilter || 'all';
+  const showTxns = state.stsShowTxns !== false;
+  const filteredEveryday = activeCat === 'all'
+    ? sts.everyday
+    : sts.everyday.filter((t) => (t.category || 'Other') === activeCat);
+  const filteredTotal = filteredEveryday.reduce((s, t) => s + t.amount, 0);
+
+  const filterPillsHtml = sts.topCategories.length > 1
     ? `
-      <details class="bg-slate-950/60 border border-slate-800/80 rounded-xl p-3">
-        <summary class="cursor-pointer flex items-center justify-between text-xs font-medium text-slate-300 select-none">
-          <span>Logged Everyday Swipes in ${escapeHtml(sts.activeMonth)} (${sts.everyday.length})</span>
-          <span class="font-mono text-slate-400">${formatCurrency(sts.spent)} total</span>
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button type="button" data-sts-cat="all" class="px-2.5 py-1 rounded-full text-[11px] font-medium border transition ${
+          activeCat === 'all'
+            ? 'bg-indigo-600 border-indigo-500 text-white'
+            : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'
+        }">All (${sts.everyday.length})</button>
+        ${sts.topCategories
+          .map((c) => {
+            const cnt = sts.everyday.filter((t) => (t.category || 'Other') === c.name).length;
+            const isSel = activeCat === c.name;
+            return `<button type="button" data-sts-cat="${escapeHtml(c.name)}" class="px-2.5 py-1 rounded-full text-[11px] font-medium border transition ${
+              isSel
+                ? 'bg-indigo-600 border-indigo-500 text-white'
+                : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'
+            }">${escapeHtml(c.name)} (${cnt})</button>`;
+          })
+          .join('')}
+      </div>`
+    : '';
+
+  const excludedHtml = sts.excludedFixed.length
+    ? `
+      <details class="mt-2 pt-2 border-t border-slate-800/70 text-xs">
+        <summary class="cursor-pointer text-[11px] text-slate-400 hover:text-slate-200 select-none flex items-center justify-between">
+          <span>Auto-excluded fixed / sinking-fund charges (${sts.excludedFixed.length})</span>
+          <span class="font-mono">${formatCurrency(sts.excludedTotal)} excluded</span>
         </summary>
-        <div class="mt-2.5 pt-2.5 border-t border-slate-800/80 divide-y divide-slate-800/60 max-h-56 overflow-y-auto text-xs">
-          ${sts.everyday
+        <div class="mt-1.5 space-y-1">
+          ${sts.excludedFixed
             .map(
               (t) => `
-            <div class="py-1.5 flex items-center justify-between gap-2">
-              <div class="min-w-0">
-                <span class="font-mono text-[11px] text-slate-500 mr-2">${escapeHtml(t.date)}</span>
-                <span class="text-white font-medium">${escapeHtml(t.merchant)}</span>
-                <span class="text-slate-500 ml-1.5 hidden sm:inline">· ${escapeHtml(t.card)}</span>
-              </div>
-              <span class="font-mono text-slate-200 shrink-0">${formatCurrency(t.amount)}</span>
+            <div class="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+              <span class="truncate"><span class="font-mono text-slate-500 mr-1.5">${escapeHtml(t.date)}</span>${escapeHtml(t.merchant)}</span>
+              <span class="font-mono shrink-0">${formatCurrency(t.amount)}</span>
             </div>`
             )
             .join('')}
         </div>
       </details>`
     : '';
+
+  const recentListHtml = `
+    <div class="bg-slate-950/65 border border-slate-800/80 rounded-xl p-3.5 space-y-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <i data-lucide="receipt" class="w-3.5 h-3.5 text-emerald-400"></i>
+          <span class="text-xs font-semibold text-white">Transactions Eating Into Safe-to-Spend (${escapeHtml(sts.activeMonth)})</span>
+          <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">${filteredEveryday.length} · ${formatCurrency(filteredTotal)}</span>
+        </div>
+        ${
+          sts.everyday.length
+            ? `<button id="btn-toggle-sts-txns" type="button" class="text-xs font-medium text-indigo-400 hover:text-indigo-300 transition">
+                 ${showTxns ? 'Hide list' : 'Show list'}
+               </button>`
+            : ''
+        }
+      </div>
+      ${
+        sts.everyday.length && showTxns
+          ? `
+            ${filterPillsHtml}
+            <div class="divide-y divide-slate-800/60 max-h-72 overflow-y-auto text-xs border-t border-slate-800/70 pt-1">
+              ${filteredEveryday
+                .map((t) => {
+                  const capShare = sts.monthlyCap > 0 ? ((t.amount / sts.monthlyCap) * 100).toFixed(1) : '0.0';
+                  const hasLink = /^https?:\/\//i.test(t.sourceLink || '');
+                  return `
+                    <div class="py-2 flex items-start justify-between gap-3 hover:bg-slate-900/50 rounded-lg px-1.5 transition">
+                      <div class="min-w-0 space-y-0.5">
+                        <div class="flex items-center gap-2 flex-wrap">
+                          <span class="font-mono text-[11px] text-slate-500">${escapeHtml(t.date)}</span>
+                          <span class="text-white font-medium">${escapeHtml(t.merchant)}</span>
+                          <span class="inline-flex px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-slate-300 border border-slate-700/80">${escapeHtml(t.category)}</span>
+                          ${
+                            hasLink
+                              ? `<a href="${escapeHtml(t.sourceLink)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-0.5 text-[10px] text-indigo-400 hover:text-indigo-300 hover:underline"><span>${escapeHtml(t.source || 'Source')}</span><i data-lucide="external-link" class="w-2.5 h-2.5"></i></a>`
+                              : ''
+                          }
+                        </div>
+                        <p class="text-[11px] text-slate-400 truncate" title="${escapeHtml(t.itemsSummary || t.card)}">
+                          ${escapeHtml(t.card)}${t.itemsSummary ? ' · ' + escapeHtml(t.itemsSummary) : ''}
+                        </p>
+                      </div>
+                      <div class="text-right shrink-0">
+                        <div class="font-mono font-semibold text-white">${formatCurrency(t.amount)}</div>
+                        <div class="text-[10px] font-mono text-slate-400">${capShare}% of cap</div>
+                      </div>
+                    </div>`;
+                })
+                .join('')}
+            </div>`
+          : !sts.everyday.length
+            ? '<p class="text-xs text-slate-400">No everyday card purchases logged for this month yet.</p>'
+            : ''
+      }
+      ${excludedHtml}
+    </div>`;
 
   const cardOptions = state.cards
     .filter((c) => !c.isZeroApr)
@@ -1632,7 +1724,7 @@ export function renderVaultTab(state) {
     grid.innerHTML = `
       <div class="md:col-span-2 bg-slate-950/60 border border-slate-800 rounded-xl p-6 text-center space-y-2">
         <p class="text-sm text-slate-200 font-medium">Your encrypted Card Vault is empty.</p>
-        <p class="text-xs text-slate-400">Click <span class="text-indigo-300 font-medium">+ Add Card</span> above to store a card's number, expiration, CVC, and exact cardholder name (e.g., M SLATER-LUNSFORD). Everything is encrypted with AES-256-GCM before leaving your browser.</p>
+        <p class="text-xs text-slate-400">Click <span class="text-indigo-300 font-medium">+ Add Card</span> above to store a card's number, expiration, CVC, and exact cardholder name (e.g., J. Doe). Everything is encrypted with AES-256-GCM before leaving your browser.</p>
       </div>`;
     return;
   }
@@ -1721,4 +1813,259 @@ export function renderVaultTab(state) {
         </article>`;
     })
     .join('');
+}
+
+// =============================================================================
+// HISTORICAL CASH FLOW EXPLORER (YEAR -> MONTH SMOOTH ACCORDIONS)
+// =============================================================================
+
+const FULL_MONTH_NAMES = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'
+];
+
+export function groupCheckingHistory(checkingLedger, rateHistory = [], query = '') {
+  const q = String(query || '').trim().toLowerCase();
+  const hasLedger = Array.isArray(checkingLedger) && checkingLedger.length > 0;
+
+  let rows = [];
+  if (hasLedger) {
+    rows = checkingLedger.map((tx) => ({
+      date: tx.date,
+      type: tx.type || 'ACH',
+      description: tx.description,
+      inflow: tx.deposit > 0 ? tx.deposit : 0,
+      outflow: tx.withdrawal > 0 ? tx.withdrawal : 0,
+      runningBalance: tx.runningBalance
+    }));
+  } else if (Array.isArray(rateHistory) && rateHistory.length) {
+    rows = rateHistory
+      .filter((h) => /^\d{4}-\d{2}-\d{2}$/.test(h.effectiveDate))
+      .map((h) => {
+        const isInc = /income/i.test(h.itemType);
+        return {
+          date: h.effectiveDate,
+          type: h.eventType || h.itemType,
+          description: h.itemName + (h.notes ? ' — ' + h.notes : ''),
+          inflow: isInc ? h.amount : 0,
+          outflow: isInc ? 0 : h.amount,
+          runningBalance: null
+        };
+      });
+  }
+
+  if (q) {
+    rows = rows.filter(
+      (r) =>
+        r.description.toLowerCase().includes(q) ||
+        r.type.toLowerCase().includes(q) ||
+        r.date.includes(q)
+    );
+  }
+
+  const yearMap = new Map();
+  rows.forEach((r) => {
+    const year = r.date.slice(0, 4);
+    const monthKey = r.date.slice(0, 7);
+    if (!yearMap.has(year)) {
+      yearMap.set(year, { year, totalInflow: 0, totalOutflow: 0, count: 0, monthsMap: new Map() });
+    }
+    const yObj = yearMap.get(year);
+    yObj.totalInflow += r.inflow;
+    yObj.totalOutflow += r.outflow;
+    yObj.count += 1;
+
+    if (!yObj.monthsMap.has(monthKey)) {
+      const mIdx = parseInt(monthKey.slice(5, 7), 10) - 1;
+      yObj.monthsMap.set(monthKey, {
+        monthKey,
+        label: `${FULL_MONTH_NAMES[mIdx] || monthKey} ${year}`,
+        totalInflow: 0,
+        totalOutflow: 0,
+        endingBalance: r.runningBalance,
+        items: []
+      });
+    }
+    const mObj = yObj.monthsMap.get(monthKey);
+    mObj.totalInflow += r.inflow;
+    mObj.totalOutflow += r.outflow;
+    mObj.items.push(r);
+  });
+
+  const years = Array.from(yearMap.values())
+    .sort((a, b) => b.year.localeCompare(a.year))
+    .map((y) => {
+      const months = Array.from(y.monthsMap.values())
+        .sort((a, b) => b.monthKey.localeCompare(a.monthKey))
+        .map((m) => {
+          m.items.sort((a, b) => b.date.localeCompare(a.date));
+          // Ending balance = runningBalance of the latest (first) entry in that month
+          if (m.items.length && m.items[0].runningBalance !== null) {
+            m.endingBalance = m.items[0].runningBalance;
+          }
+          m.net = m.totalInflow - m.totalOutflow;
+          return m;
+        });
+      return {
+        year: y.year,
+        totalInflow: y.totalInflow,
+        totalOutflow: y.totalOutflow,
+        net: y.totalInflow - y.totalOutflow,
+        count: y.count,
+        months
+      };
+    });
+
+  return { hasLedger, years };
+}
+
+export function renderCheckingHistoryPanel(state) {
+  const panel = document.getElementById('checking-history-panel');
+  const toggle = document.getElementById('toggle-show-history');
+  if (toggle) toggle.checked = Boolean(state.showCashFlowHistory);
+  if (!panel) return;
+
+  if (!state.showCashFlowHistory) {
+    panel.classList.add('hidden');
+    panel.innerHTML = '';
+    return;
+  }
+
+  panel.classList.remove('hidden');
+  const grouped = groupCheckingHistory(state.checkingLedger, state.rateHistory, state.historyLedgerQuery);
+
+  if (!grouped.years.length) {
+    panel.innerHTML = `
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 text-center space-y-2 fade-in">
+        <p class="text-sm font-medium text-white">No historical checking transactions matched</p>
+        <p class="text-xs text-slate-400">${state.historyLedgerQuery ? 'Try clearing your search filter.' : 'Add rows to the Checking_Ledger tab to explore past months.'}</p>
+      </div>`;
+    return;
+  }
+
+  if (!state.historyLedgerYear || !grouped.years.some((y) => y.year === state.historyLedgerYear)) {
+    state.historyLedgerYear = grouped.years[0].year;
+  }
+
+  const activeYear = grouped.years.find((y) => y.year === state.historyLedgerYear) || grouped.years[0];
+
+  // Auto-expand the most recent past month (or latest month) on first open
+  if (state.expandedHistoryMonths.size === 0 && activeYear.months.length > 0 && !state.historyLedgerQuery) {
+    const todayYm = localTodayIso().slice(0, 7);
+    const preferred = activeYear.months.find((m) => m.monthKey < todayYm) || activeYear.months[0];
+    state.expandedHistoryMonths.add(preferred.monthKey);
+  }
+
+  const allOpen =
+    activeYear.months.length > 0 &&
+    activeYear.months.every((m) => state.expandedHistoryMonths.has(m.monthKey));
+
+  const yearPillsHtml = grouped.years
+    .map((y) => {
+      const isSel = y.year === activeYear.year;
+      return `
+        <button type="button" data-history-year="${escapeHtml(y.year)}" class="px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
+          isSel
+            ? 'bg-indigo-600 border-indigo-500 text-white'
+            : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700 hover:text-white'
+        }">
+          <span>${escapeHtml(y.year)}</span>
+          <span class="ml-1 text-[10px] ${isSel ? 'text-indigo-200' : 'text-slate-500'}">(${y.months.length}m)</span>
+        </button>`;
+    })
+    .join('');
+
+  const netColor = activeYear.net >= 0 ? 'text-emerald-300' : 'text-rose-300';
+
+  const monthsHtml = activeYear.months
+    .map((m) => {
+      const isOpen = Boolean(state.historyLedgerQuery) || state.expandedHistoryMonths.has(m.monthKey);
+      const mNetColor = m.net >= 0 ? 'text-emerald-300' : 'text-rose-300';
+      return `
+        <div class="bg-slate-950/60 border border-slate-800/90 rounded-xl overflow-hidden transition hover:border-slate-700/80">
+          <button type="button" data-toggle-history-month="${escapeHtml(m.monthKey)}" class="w-full px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-left focus:outline-none">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <i data-lucide="chevron-down" class="w-4 h-4 text-slate-400 transition-transform duration-200 ${isOpen ? 'rotate-180 text-indigo-300' : ''}"></i>
+              <span class="text-sm font-semibold text-white">${escapeHtml(m.label)}</span>
+              <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-mono">${m.items.length} txns</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono">
+              <span class="text-emerald-300">+${formatCurrency(m.totalInflow)}</span>
+              <span class="text-slate-300">-${formatCurrency(m.totalOutflow)}</span>
+              <span class="${mNetColor} font-semibold">Net ${formatCurrency(m.net, true)}</span>
+              ${m.endingBalance !== null ? `<span class="text-slate-400 hidden md:inline">End ${formatCurrency(m.endingBalance)}</span>` : ''}
+            </div>
+          </button>
+          <div class="accordion-body ${isOpen ? 'open' : ''}">
+            <div class="accordion-inner">
+              <div class="border-t border-slate-800/80 overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr class="border-b border-slate-800/80 text-[10px] uppercase tracking-wider text-slate-500 bg-slate-900/60">
+                      <th class="py-2 px-4">Date</th>
+                      <th class="py-2 px-4">Description</th>
+                      <th class="py-2 px-4 hidden sm:table-cell">Type</th>
+                      <th class="py-2 px-4 text-right">Amount</th>
+                      ${grouped.hasLedger ? '<th class="py-2 px-4 text-right">Balance</th>' : ''}
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-800/50">
+                    ${m.items
+                      .map((tx) => {
+                        const isIn = tx.inflow > 0;
+                        const amt = isIn ? tx.inflow : -tx.outflow;
+                        return `
+                          <tr class="hover:bg-slate-800/35 transition">
+                            <td class="py-2 px-4 font-mono text-slate-400 whitespace-nowrap">${escapeHtml(tx.date)}</td>
+                            <td class="py-2 px-4 text-slate-200 font-medium">${escapeHtml(tx.description)}</td>
+                            <td class="py-2 px-4 hidden sm:table-cell">
+                              <span class="inline-flex px-1.5 py-0.5 rounded text-[10px] bg-slate-800 text-slate-400 border border-slate-700/70">${escapeHtml(tx.type)}</span>
+                            </td>
+                            <td class="py-2 px-4 text-right font-mono whitespace-nowrap ${isIn ? 'text-emerald-300 font-semibold' : 'text-slate-200'}">${formatCurrency(amt, true)}</td>
+                            ${grouped.hasLedger ? `<td class="py-2 px-4 text-right font-mono text-slate-400 whitespace-nowrap">${formatCurrency(tx.runningBalance)}</td>` : ''}
+                          </tr>`;
+                      })
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>`;
+    })
+    .join('');
+
+  panel.innerHTML = `
+    <div class="bg-slate-900 border border-indigo-500/30 rounded-xl p-4 sm:p-5 space-y-4 fade-in">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2">
+            <i data-lucide="calendar-clock" class="w-4 h-4 text-indigo-400"></i>
+            <h3 class="text-sm font-semibold text-white">Historical Cash Flow Explorer</h3>
+            <span class="text-[11px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">${grouped.hasLedger ? 'Posted Ledger' : 'Rate History'}</span>
+          </div>
+          <p class="text-xs text-slate-400 mt-0.5">Pick a year, then expand any month to inspect posted deposits, withdrawals, and ending balances.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="flex items-center gap-1.5">${yearPillsHtml}</div>
+          <button id="btn-history-expand-all" type="button" class="text-xs font-medium text-slate-300 hover:text-white bg-slate-950 hover:bg-slate-800 border border-slate-800 px-2.5 py-1.5 rounded-lg transition">
+            ${allOpen ? 'Collapse all' : 'Expand all'}
+          </button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-3 bg-slate-950/70 border border-slate-800/80 rounded-xl px-3.5 py-2.5">
+        <div class="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs font-mono">
+          <span class="text-slate-400 font-sans font-medium">${escapeHtml(activeYear.year)} Total (${activeYear.count} txns):</span>
+          <span class="text-emerald-300">In +${formatCurrency(activeYear.totalInflow)}</span>
+          <span class="text-slate-300">Out -${formatCurrency(activeYear.totalOutflow)}</span>
+          <span class="${netColor} font-semibold">Net ${formatCurrency(activeYear.net, true)}</span>
+        </div>
+        <div class="relative w-full sm:w-56">
+          <input id="input-history-search" type="search" value="${escapeHtml(state.historyLedgerQuery || '')}" placeholder="Filter payee or date..." class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+        </div>
+      </div>
+
+      <div class="space-y-2">${monthsHtml}</div>
+    </div>`;
 }

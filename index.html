@@ -19,7 +19,7 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <link rel="stylesheet" href="./css/styles.css?v=20261204b" />
+  <link rel="stylesheet" href="./css/styles.css?v=20261204c" />
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
 
@@ -188,10 +188,19 @@
           <div id="cit-recommendation-banner" class="rounded-xl p-4 border"></div>
         </div>
 
+        <!-- Historical Cash Flow Explorer (toggled via Show past months) -->
+        <div id="checking-history-panel" class="hidden"></div>
+
         <!-- Day-by-Day Timeline -->
         <div class="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
-          <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
-            <h3 class="text-sm font-semibold text-white">Projected Checking Timeline</h3>
+          <div class="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-3">
+              <h3 class="text-sm font-semibold text-white">Projected Checking Timeline</h3>
+              <label class="inline-flex items-center gap-2 text-xs font-medium text-slate-300 hover:text-white bg-slate-950 border border-slate-800 hover:border-slate-700 px-2.5 py-1 rounded-lg cursor-pointer transition select-none">
+                <input id="toggle-show-history" type="checkbox" class="w-3.5 h-3.5 rounded accent-indigo-500 cursor-pointer" />
+                <span>Show past months</span>
+              </label>
+            </div>
             <span id="proj-summary-counts" class="text-xs text-slate-400"></span>
           </div>
           <div class="overflow-x-auto">
@@ -626,7 +635,7 @@
         </div>
         <div>
           <label for="vault-input-holder" class="block text-xs font-medium text-slate-300 mb-1">Exact Name on Card</label>
-          <input id="vault-input-holder" type="text" placeholder="e.g. M SLATER-LUNSFORD" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500" required />
+          <input id="vault-input-holder" type="text" placeholder="e.g. J. Doe" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-indigo-500" required />
         </div>
         <div>
           <label for="vault-input-number" class="block text-xs font-medium text-slate-300 mb-1">Card Number</label>
@@ -661,6 +670,6 @@
   <!-- Toast -->
   <div id="toast" class="hidden fixed bottom-5 right-5 z-50 max-w-sm bg-slate-800 border border-slate-700 text-slate-100 text-xs font-medium px-4 py-3 rounded-xl shadow-xl fade-in"></div>
 
-  <script type="module" src="./js/app.js?v=20261204b"></script>
+  <script type="module" src="./js/app.js?v=20261204c"></script>
 </body>
 </html>
