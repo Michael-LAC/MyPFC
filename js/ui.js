@@ -1,4 +1,5 @@
-import { BUCKET_DEFS } from './config.js?v=20261202b';
+import { BUCKET_DEFS } from './config.js?v=20261204b';
+import { formatCardNumber, maskCardNumber } from './vault.js?v=20261204b';
 import {
   monthlyEquivalent,
   computePromoMonthsLeft,
@@ -7,7 +8,7 @@ import {
   projectCashFlow,
   isSeasonalUtility,
   forecastSeasonalUtilityAmount
-} from './projector.js?v=20261202b';
+} from './projector.js?v=20261204b';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -173,9 +174,11 @@ export function renderProjectorTab(state) {
     `;
   }
 
-  const realCount = proj.timeline.filter((e) => e.kind !== 'cit_suggestion').length;
+  const realEvents = proj.timeline.filter((e) => e.kind !== 'cit_suggestion');
+  const actualCount = realEvents.filter((e) => !e.isEstimate).length;
+  const estCount = realEvents.filter((e) => e.isEstimate).length;
   document.getElementById('proj-summary-counts').textContent =
-    `${realCount} events · ${proj.startDate} to ${proj.endDate}`;
+    `${realEvents.length} events (${actualCount} actual · ${estCount} est) · ${proj.startDate} to ${proj.endDate}`;
 
   const tbody = document.getElementById('projector-tbody');
   if (!proj.timeline.length) {
@@ -224,6 +227,7 @@ export function renderProjectorTab(state) {
             <td class="py-2.5 px-4 text-emerald-200 font-medium">
               <div class="flex items-center gap-2 flex-wrap">
                 <span>${escapeHtml(ev.label)}</span>
+                <span class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/30" title="${escapeHtml(ev.certaintyDetail || 'Confirmed initiated transfer')}">Actual</span>
                 <button data-clear-cit="${ev.transferRow}" type="button" class="text-[11px] font-medium px-2 py-0.5 rounded bg-emerald-800/60 hover:bg-emerald-700/70 text-emerald-100 border border-emerald-600/50 transition">Mark Cleared</button>
               </div>
             </td>
@@ -257,8 +261,13 @@ export function renderProjectorTab(state) {
                   : `<span>${escapeHtml(ev.label)}</span>`
               }
               ${ev.inFlightBadge ? `<span class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-semibold ${ev.missingAch ? 'bg-rose-500/20 text-rose-200 border border-rose-500/40' : 'bg-amber-500/20 text-amber-200 border border-amber-500/40'}" title="${escapeHtml(ev.inFlightDetail)}">${escapeHtml(ev.inFlightBadge)}</span>` : ''}
-              ${ev.confirmedBillBadge ? `<button type="button" data-open-history="${escapeHtml(ev.billProvider || ev.label)}" data-history-month="${ev.targetMonthIdx ?? ''}" class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition" title="${escapeHtml(ev.confirmedBillDetail)}">${escapeHtml(ev.confirmedBillBadge)}</button>` : ''}
-              ${ev.seasonalBadge ? `<button type="button" data-open-history="${escapeHtml(ev.billProvider || ev.label)}" data-history-month="${ev.targetMonthIdx ?? ''}" class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30 transition" title="${escapeHtml(ev.seasonalDetail)}">${escapeHtml(ev.seasonalBadge)}</button>` : ''}
+              ${
+                ev.certaintyBadge
+                  ? (ev.billProvider
+                      ? `<button type="button" data-open-history="${escapeHtml(ev.billProvider)}" data-history-month="${ev.targetMonthIdx ?? ''}" class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium transition ${ev.isEstimate ? 'bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/30' : 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30'}" title="${escapeHtml(ev.certaintyDetail)}">${escapeHtml(ev.certaintyBadge)}</button>`
+                      : `<span class="inline-flex px-1.5 py-0.5 rounded text-[10px] font-medium ${ev.isEstimate ? 'bg-sky-500/15 text-sky-300 border border-sky-500/30' : 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'}" title="${escapeHtml(ev.certaintyDetail)}">${escapeHtml(ev.certaintyBadge)}</span>`)
+                  : ''
+              }
             </div>
           </td>
           <td class="py-2.5 px-4 hidden sm:table-cell">
@@ -510,22 +519,75 @@ export function refreshIcons() {
   if (window.lucide) window.lucide.createIcons();
 }
 
+function localTodayIso() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+export function classifyActionItems(items, todayIso = localTodayIso()) {
+  const all = Array.isArray(items) ? items : [];
+  const activeOpen = [];
+  const scheduled = [];
+  const done = [];
+
+  all.forEach((a) => {
+    if (/^done$/i.test(a.status)) {
+      done.push(a);
+    } else if (a.showOnDate && /^\d{4}-\d{2}-\d{2}$/.test(a.showOnDate) && a.showOnDate > todayIso) {
+      scheduled.push(a);
+    } else {
+      activeOpen.push(a);
+    }
+  });
+
+  const byDue = (a, b) => (a.dueDate || '9999').localeCompare(b.dueDate || '9999');
+  const byShow = (a, b) => (a.showOnDate || a.dueDate || '9999').localeCompare(b.showOnDate || b.dueDate || '9999');
+  activeOpen.sort(byDue);
+  scheduled.sort(byShow);
+  done.sort(byDue);
+
+  return { activeOpen, scheduled, done, orderedAll: [...activeOpen, ...scheduled, ...done] };
+}
+
 export function renderActionItemsBanner(state) {
   const box = document.getElementById('action-items-banner');
   if (!box) return;
 
-  const all = state.actionItems || [];
-  const openItems = all.filter((a) => !/^done$/i.test(a.status));
-  const doneItems = all.filter((a) => /^done$/i.test(a.status));
+  const { activeOpen, scheduled, done, orderedAll } = classifyActionItems(state.actionItems);
 
-  if (!openItems.length && !state.showAllTodos) {
+  if (!activeOpen.length && !scheduled.length && !state.showAllTodos) {
     box.classList.add('hidden');
     box.innerHTML = '';
     return;
   }
 
   box.classList.remove('hidden');
-  const visible = state.showAllTodos ? all : openItems.slice(0, 2);
+
+  // Quiet single-line bar when zero reminders are currently active (only future scheduled items exist)
+  if (!activeOpen.length && !state.showAllTodos) {
+    const nextStart = scheduled[0]?.showOnDate ? ` · next opens ${escapeHtml(scheduled[0].showOnDate)}` : '';
+    box.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 text-xs text-slate-400">
+          <span class="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-emerald-500/15 text-emerald-300">
+            <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>
+          </span>
+          <span class="text-slate-200 font-medium">No active reminders today</span>
+          <span>(${scheduled.length} scheduled later${nextStart})</span>
+        </div>
+        <button id="btn-toggle-todos" type="button" class="text-xs font-medium text-indigo-400 hover:text-indigo-300 transition">
+          Show all (${orderedAll.length})
+        </button>
+      </div>
+    `;
+    return;
+  }
+
+  const visible = state.showAllTodos ? orderedAll : activeOpen;
+  const todayIso = localTodayIso();
 
   const priorityBadge = (p) => {
     if (/high/i.test(p)) return 'bg-amber-500/15 text-amber-300 border-amber-500/30';
@@ -535,17 +597,18 @@ export function renderActionItemsBanner(state) {
 
   box.innerHTML = `
     <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <span class="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-indigo-500/20 text-indigo-300">
           <i data-lucide="bell-ring" class="w-3.5 h-3.5"></i>
         </span>
         <h2 class="text-xs sm:text-sm font-semibold text-white">Action Items &amp; Reminders</h2>
-        <span class="text-[11px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 font-medium">${openItems.length} open</span>
+        <span class="text-[11px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 font-medium">${activeOpen.length} active</span>
+        ${scheduled.length > 0 ? `<span class="text-[11px] text-slate-400">${scheduled.length} scheduled later</span>` : ''}
       </div>
       ${
-        all.length > 2 || doneItems.length > 0
+        scheduled.length > 0 || done.length > 0
           ? `<button id="btn-toggle-todos" type="button" class="text-xs font-medium text-indigo-400 hover:text-indigo-300 transition">
-               ${state.showAllTodos ? 'Collapse list' : `Show all (${all.length})`}
+               ${state.showAllTodos ? 'Hide future &amp; done' : `Show all (${orderedAll.length})`}
              </button>`
           : ''
       }
@@ -554,11 +617,13 @@ export function renderActionItemsBanner(state) {
       ${visible
         .map((item) => {
           const isDone = /^done$/i.test(item.status);
+          const isFuture = !isDone && item.showOnDate && /^\d{4}-\d{2}-\d{2}$/.test(item.showOnDate) && item.showOnDate > todayIso;
           return `
-            <div class="py-2.5 first:pt-1 last:pb-0 flex flex-wrap items-center justify-between gap-3 ${isDone ? 'opacity-55' : ''}">
+            <div class="py-2.5 first:pt-1 last:pb-0 flex flex-wrap items-center justify-between gap-3 ${isDone ? 'opacity-55' : isFuture ? 'opacity-75' : ''}">
               <div class="min-w-0 flex-1 space-y-0.5">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border font-semibold ${priorityBadge(item.priority)}">${escapeHtml(item.priority || 'Task')}</span>
+                  ${isFuture ? `<span class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">Starts ${escapeHtml(item.showOnDate)}</span>` : ''}
                   ${item.dueDate ? `<span class="text-[11px] font-mono text-slate-400">Due ${escapeHtml(item.dueDate)}</span>` : ''}
                   ${item.recurrence ? `<span class="text-[11px] text-slate-500">· ${escapeHtml(item.recurrence)}</span>` : ''}
                 </div>
@@ -1185,12 +1250,14 @@ export function renderHistoryModal(state, itemName) {
     </div>
 
     ${(() => {
-      if (!isSeasonalUtility(itemName)) return '';
+      const matchedBill = (state.bills || []).find((b) => b.provider.toLowerCase() === itemName.toLowerCase());
+      const billCat = matchedBill?.category || '';
+      if (!isSeasonalUtility(itemName, billCat)) return '';
       const now = new Date();
       const cards = [0, 1, 2].map((offset) => {
         const d = new Date(now.getFullYear(), now.getMonth() + offset, 1);
         const mName = d.toLocaleString('en-US', { month: 'short', year: 'numeric' });
-        const fc = forecastSeasonalUtilityAmount(itemName, d.getFullYear(), d.getMonth(), latest.amount, state.rateHistory);
+        const fc = forecastSeasonalUtilityAmount(itemName, d.getFullYear(), d.getMonth(), latest.amount, state.rateHistory, billCat);
         const isConfirmed = fc.isConfirmedBill;
         return `
           <div class="${isConfirmed ? 'bg-emerald-950/35 border-emerald-500/30' : 'bg-sky-950/35 border-sky-500/25'} border rounded-xl p-2.5">
@@ -1518,4 +1585,140 @@ export function renderSafeToSpendCard(state) {
     ${recentListHtml}
     ${sinkingHtml}
   `;
+}
+
+export function renderVaultTab(state) {
+  const lockedBox = document.getElementById('vault-locked-view');
+  const unlockedBox = document.getElementById('vault-unlocked-view');
+  const grid = document.getElementById('vault-cards-grid');
+  const statusBadge = document.getElementById('vault-status-badge');
+  const lockBtn = document.getElementById('btn-lock-vault');
+  const addBtn = document.getElementById('btn-add-vault-card');
+  const cardSuggest = document.getElementById('vault-card-suggestions');
+  if (!lockedBox || !unlockedBox) return;
+
+  if (cardSuggest) {
+    cardSuggest.innerHTML = (state.cards || [])
+      .map((c) => `<option value="${escapeHtml(c.name)}"></option>`)
+      .join('');
+  }
+
+  const isUnlocked = Boolean(state.vaultPassphrase);
+  lockedBox.classList.toggle('hidden', isUnlocked);
+  unlockedBox.classList.toggle('hidden', !isUnlocked);
+  if (lockBtn) lockBtn.classList.toggle('hidden', !isUnlocked);
+  if (addBtn) addBtn.classList.toggle('hidden', !isUnlocked);
+
+  if (statusBadge) {
+    statusBadge.className = isUnlocked
+      ? 'inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+      : 'inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700';
+    statusBadge.textContent = isUnlocked
+      ? `Unlocked · ${(state.decryptedVault || []).length} ${(state.decryptedVault || []).length === 1 ? 'card' : 'cards'}`
+      : `Locked · ${(state.cardVault || []).length} ${(state.cardVault || []).length === 1 ? 'card' : 'cards'} stored`;
+  }
+
+  const unlockSubtitle = document.getElementById('vault-unlock-subtitle');
+  if (unlockSubtitle) {
+    unlockSubtitle.textContent = (state.cardVault || []).length
+      ? `Enter your Vault Passphrase to decrypt your ${state.cardVault.length} saved ${state.cardVault.length === 1 ? 'card' : 'cards'} locally in this browser.`
+      : 'Create a Vault Passphrase (min 6 characters) to start encrypting and saving card checkout details to your private Sheet.';
+  }
+
+  if (!isUnlocked || !grid) return;
+
+  const cards = state.decryptedVault || [];
+  if (!cards.length) {
+    grid.innerHTML = `
+      <div class="md:col-span-2 bg-slate-950/60 border border-slate-800 rounded-xl p-6 text-center space-y-2">
+        <p class="text-sm text-slate-200 font-medium">Your encrypted Card Vault is empty.</p>
+        <p class="text-xs text-slate-400">Click <span class="text-indigo-300 font-medium">+ Add Card</span> above to store a card's number, expiration, CVC, and exact cardholder name (e.g., M SLATER-LUNSFORD). Everything is encrypted with AES-256-GCM before leaving your browser.</p>
+      </div>`;
+    return;
+  }
+
+  grid.innerHTML = cards
+    .map((entry, idx) => {
+      const revealed = state.revealedVaultRows.has(entry.row);
+      const displayNum = revealed
+        ? formatCardNumber(entry.cardNumber)
+        : maskCardNumber(entry.cardNumber, entry.last4);
+      const displayCvc = revealed ? escapeHtml(entry.cvc || '—') : '•••';
+      const expStr = entry.expiration || '—';
+
+      return `
+        <article class="bg-slate-950/85 border border-slate-800 hover:border-slate-700 rounded-xl p-4 space-y-3 transition">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <h3 class="text-sm font-semibold text-white truncate">${escapeHtml(entry.cardName)}</h3>
+                ${entry.network ? `<span class="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 font-semibold">${escapeHtml(entry.network)}</span>` : ''}
+              </div>
+              <p class="text-[11px] text-slate-500 mt-0.5">Updated ${escapeHtml(entry.updatedAt || '—')}</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" data-vault-reveal="${entry.row}" class="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition">
+                <i data-lucide="${revealed ? 'eye-off' : 'eye'}" class="w-3 h-3"></i>
+                <span>${revealed ? 'Hide' : 'Show'}</span>
+              </button>
+              <button type="button" data-vault-edit="${idx}" class="text-[11px] font-medium px-2 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 transition">Edit</button>
+            </div>
+          </div>
+
+          <div class="space-y-2 text-xs">
+            <div class="flex items-center justify-between gap-2 bg-slate-900/90 border border-slate-800/80 rounded-lg px-3 py-2">
+              <div class="min-w-0">
+                <div class="text-[10px] uppercase tracking-wider text-slate-500">Card Number</div>
+                <div class="font-mono text-sm text-white tracking-wide mt-0.5">${escapeHtml(displayNum)}</div>
+              </div>
+              <button type="button" data-vault-copy="${idx}" data-vault-field="cardNumber" class="shrink-0 inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-md bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white transition">
+                <i data-lucide="copy" class="w-3 h-3"></i>
+                <span>Copy</span>
+              </button>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <div class="flex items-center justify-between gap-2 bg-slate-900/90 border border-slate-800/80 rounded-lg px-3 py-2">
+                <div>
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500">Expiration</div>
+                  <div class="font-mono text-xs text-white mt-0.5">${escapeHtml(expStr)}</div>
+                </div>
+                <button type="button" data-vault-copy="${idx}" data-vault-field="expiration" class="shrink-0 p-1.5 rounded-md bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white transition" title="Copy Expiration">
+                  <i data-lucide="copy" class="w-3 h-3"></i>
+                </button>
+              </div>
+              <div class="flex items-center justify-between gap-2 bg-slate-900/90 border border-slate-800/80 rounded-lg px-3 py-2">
+                <div>
+                  <div class="text-[10px] uppercase tracking-wider text-slate-500">CVC / CID</div>
+                  <div class="font-mono text-xs text-white mt-0.5">${displayCvc}</div>
+                </div>
+                <button type="button" data-vault-copy="${idx}" data-vault-field="cvc" class="shrink-0 p-1.5 rounded-md bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white transition" title="Copy CVC">
+                  <i data-lucide="copy" class="w-3 h-3"></i>
+                </button>
+              </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-2 bg-slate-900/90 border border-slate-800/80 rounded-lg px-3 py-2">
+              <div class="min-w-0">
+                <div class="text-[10px] uppercase tracking-wider text-slate-500">Exact Name on Card</div>
+                <div class="font-medium text-white truncate mt-0.5">${escapeHtml(entry.nameOnCard || '—')}</div>
+              </div>
+              <button type="button" data-vault-copy="${idx}" data-vault-field="nameOnCard" class="shrink-0 inline-flex items-center gap-1 text-[11px] font-medium px-2.5 py-1 rounded-md bg-slate-800 hover:bg-indigo-600 text-slate-200 hover:text-white transition">
+                <i data-lucide="copy" class="w-3 h-3"></i>
+                <span>Copy</span>
+              </button>
+            </div>
+
+            ${
+              entry.billingZip || entry.notes
+                ? `<div class="text-[11px] text-slate-400 pt-1 flex flex-wrap items-center justify-between gap-2">
+                     ${entry.billingZip ? `<span>ZIP: <span class="font-mono text-slate-200">${escapeHtml(entry.billingZip)}</span></span>` : ''}
+                     ${entry.notes ? `<span class="truncate">${escapeHtml(entry.notes)}</span>` : ''}
+                   </div>`
+                : ''
+            }
+          </div>
+        </article>`;
+    })
+    .join('');
 }

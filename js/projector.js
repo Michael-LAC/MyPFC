@@ -67,15 +67,20 @@ function parseIsoLocal(iso) {
 
 
 const SEASONAL_UTILITY_RE = /electric|gas|water|power|energy|utility/i;
+const NON_SEASONAL_UTIL_RE = /wireless|phone|mobile|internet|fiber|cable|trash|waste|refuse|security/i;
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-export function isSeasonalUtility(provider) {
-  return SEASONAL_UTILITY_RE.test(String(provider || ''));
+export function isSeasonalUtility(provider, category = '') {
+  const p = String(provider || '');
+  const c = String(category || '');
+  if (NON_SEASONAL_UTIL_RE.test(p)) return false;
+  if (SEASONAL_UTILITY_RE.test(p)) return true;
+  return /utilit/i.test(c);
 }
 
-export function forecastSeasonalUtilityAmount(provider, targetYear, targetMonthIdx, fallbackAmount, rateHistory) {
+export function forecastSeasonalUtilityAmount(provider, targetYear, targetMonthIdx, fallbackAmount, rateHistory, category = '') {
   const fallback = Math.abs(Number(fallbackAmount) || 0);
-  if (!isSeasonalUtility(provider) || !Array.isArray(rateHistory) || !rateHistory.length) {
+  if (!isSeasonalUtility(provider, category) || !Array.isArray(rateHistory) || !rateHistory.length) {
     return { amount: fallback, isSeasonal: false, isConfirmedBill: false, padPct: 0, badge: '', detail: '' };
   }
 
@@ -247,12 +252,18 @@ export function projectCashFlow({
       const eom = lastDayOfMonth(cursor.getFullYear(), cursor.getMonth());
       const matches = tokens.some((t) => (t === 'EOM' ? dom === eom : parseInt(t, 10) === dom));
       if (matches && (cad.includes('semi') || cad.includes('month'))) {
+        const isVarInc = /variable|estimate/i.test(inc.status);
         events.push({
           kind: isPayroll ? 'payroll' : 'income',
           date: toIsoDate(cursor),
           label: inc.source,
           category: 'Income',
-          amount: Math.abs(inc.netAmount)
+          amount: Math.abs(inc.netAmount),
+          isEstimate: true,
+          certaintyBadge: 'Estimate',
+          certaintyDetail: isVarInc
+            ? 'Variable monthly deposit estimate based on recent average.'
+            : 'Projected average net deposit until direct deposit posts.'
         });
       }
     }
@@ -271,7 +282,10 @@ export function projectCashFlow({
       label: 'Reserve Transfer (Initiated)',
       category: 'CIT Transfer',
       amount: Math.abs(t.amount),
-      notes: t.notes
+      notes: t.notes,
+      isEstimate: false,
+      certaintyBadge: 'Actual',
+      certaintyDetail: 'Confirmed initiated reserve transfer amount.'
     });
   });
 
@@ -295,6 +309,7 @@ export function projectCashFlow({
           continue;
         }
         const meta = cur < start ? buildInFlightMeta(cur, start) : null;
+        const isEstBill = /estimate|verify/i.test(b.status);
         events.push({
           kind: 'debit',
           date: cur < start ? toIsoDate(start) : toIsoDate(cur),
@@ -303,6 +318,11 @@ export function projectCashFlow({
           targetMonthIdx: cur.getMonth(),
           category: b.category || 'Bill',
           amount: -Math.abs(b.perCycleAmount),
+          isEstimate: isEstBill,
+          certaintyBadge: isEstBill ? 'Estimate' : 'Actual',
+          certaintyDetail: isEstBill
+            ? 'Estimated recurring bill amount — confirm statement when posted.'
+            : 'Confirmed fixed/scheduled bill amount.',
           ...(meta || {})
         });
         cur = addDays(cur, step);
@@ -321,9 +341,25 @@ export function projectCashFlow({
             cursor.getFullYear(),
             cursor.getMonth(),
             b.perCycleAmount,
-            rateHistory
+            rateHistory,
+            b.category
           );
           const meta = cursor < start ? buildInFlightMeta(cursor, start) : null;
+          const isEstBill = fc.isSeasonal || /estimate|verify/i.test(b.status);
+          const certaintyBadge = fc.isConfirmedBill
+            ? 'Actual · Billed'
+            : fc.isSeasonal
+              ? `Est · ${fc.badge.replace(/^Seasonal\s*/i, '')}`
+              : isEstBill
+                ? 'Estimate'
+                : 'Actual';
+          const certaintyDetail = fc.isConfirmedBill
+            ? fc.detail
+            : fc.isSeasonal
+              ? fc.detail
+              : isEstBill
+                ? 'Estimated monthly bill amount — confirm statement when posted.'
+                : 'Confirmed fixed/scheduled monthly bill.';
           events.push({
             kind: 'debit',
             date: cursor < start ? toIsoDate(start) : toIsoDate(cursor),
@@ -332,6 +368,9 @@ export function projectCashFlow({
             targetMonthIdx: cursor.getMonth(),
             category: b.category || 'Bill',
             amount: -Math.abs(fc.amount),
+            isEstimate: isEstBill,
+            certaintyBadge,
+            certaintyDetail,
             seasonalBadge: fc.isSeasonal ? fc.badge : '',
             seasonalDetail: fc.isSeasonal ? fc.detail : '',
             confirmedBillBadge: fc.isConfirmedBill ? fc.badge : '',
@@ -349,12 +388,15 @@ export function projectCashFlow({
     const payAmt = effectiveAutopayAmount(c);
     if (payAmt <= 0) return;
 
+    let cardCycleCount = 0;
     for (let cursor = new Date(lookbackStart); cursor <= end; cursor = addDays(cursor, 1)) {
       const eom = lastDayOfMonth(cursor.getFullYear(), cursor.getMonth());
       if (cursor.getDate() === Math.min(c.dueDay, eom)) {
         if (cursor <= start && isVerifiedCleared(c.lastDraftDate, cursor)) {
           continue;
         }
+        cardCycleCount += 1;
+        const isConfirmedNext = cardCycleCount === 1 && c.nextAutopayAmount > 0;
         const meta = cursor < start ? buildInFlightMeta(cursor, start) : null;
         events.push({
           kind: 'debit',
@@ -362,6 +404,13 @@ export function projectCashFlow({
           label: `${c.name} (•••• ${c.last4})`,
           category: c.isZeroApr ? '0% Card Autopay' : 'Card Autopay',
           amount: -Math.abs(payAmt),
+          isEstimate: !isConfirmedNext,
+          certaintyBadge: isConfirmedNext ? 'Actual' : 'Estimate',
+          certaintyDetail: isConfirmedNext
+            ? `Confirmed next statement autopay ($${payAmt.toFixed(2)}).`
+            : cardCycleCount > 1
+              ? 'Projected future billing cycle — statement has not closed yet.'
+              : 'Estimated from current balance — next statement autopay not yet confirmed.',
           ...(meta || {})
         });
       }

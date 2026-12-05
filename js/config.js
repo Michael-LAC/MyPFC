@@ -15,10 +15,11 @@ export const SHEET_RANGES = [
   'Canceled_Log!A2:F50',
   'CIT_Transfers!A2:F200',
   'Card_Rewards!A2:H100',
-  'Action_Items!A2:J100',
+  'Action_Items!A2:K100',
   'Transactions_Audit!A2:K500',
   'Rate_History!A2:I500',
-  'Receipts!A2:H500'
+  'Receipts!A2:H500',
+  'Card_Vault!A2:E100'
 ];
 
 export const BUCKET_DEFS = [

@@ -1,4 +1,4 @@
-import { SHEET_RANGES } from './config.js?v=20261202b';
+import { SHEET_RANGES } from './config.js?v=20261204b';
 
 function parseNum(val) {
   const cleaned = String(val ?? '').replace(/[^0-9.-]/g, '');
@@ -97,7 +97,8 @@ export async function fetchAllSheetData(spreadsheetId, token, onUnauthorized) {
     actionItems: parseActionItems(vr[8]?.values || []),
     transactionsAudit: parseTransactionsAudit(vr[9]?.values || []),
     rateHistory: parseRateHistory(vr[10]?.values || []),
-    receipts: parseReceipts(vr[11]?.values || [])
+    receipts: parseReceipts(vr[11]?.values || []),
+    cardVault: parseCardVault(vr[12]?.values || [])
   };
 }
 
@@ -284,7 +285,8 @@ function parseActionItems(rows) {
       actionLabel: String(r[6] ?? '').trim() || 'Open Link',
       status: String(r[7] ?? '').trim() || 'Open',
       recurrence: String(r[8] ?? '').trim(),
-      notes: String(r[9] ?? '').trim()
+      notes: String(r[9] ?? '').trim(),
+      showOnDate: parseSheetDate(r[10])
     }))
     .filter((a) => a.title);
 }
@@ -348,4 +350,17 @@ function parseReceipts(rows) {
       sourceLink: String(r[7] ?? '').trim()
     }))
     .filter((rc) => rc.date && rc.merchant && rc.total > 0);
+}
+
+function parseCardVault(rows) {
+  return rows
+    .map((r, idx) => ({
+      row: idx + 2,
+      cardName: String(r[0] ?? '').trim(),
+      last4: String(r[1] ?? '').trim(),
+      network: String(r[2] ?? '').trim(),
+      encryptedPayload: String(r[3] ?? '').trim(),
+      updatedAt: parseSheetDate(r[4])
+    }))
+    .filter((v) => v.cardName && v.encryptedPayload);
 }

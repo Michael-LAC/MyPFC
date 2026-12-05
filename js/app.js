@@ -1,6 +1,6 @@
-import { loadConfig } from './config.js?v=20261202b';
-import { requestGoogleToken, verifyAuthorizedUser, revokeGoogleToken } from './auth.js?v=20261202b';
-import { fetchAllSheetData, batchUpdateCells, appendRow } from './sheets.js?v=20261202b';
+import { loadConfig } from './config.js?v=20261204b';
+import { requestGoogleToken, verifyAuthorizedUser, revokeGoogleToken } from './auth.js?v=20261204b';
+import { fetchAllSheetData, batchUpdateCells, appendRow } from './sheets.js?v=20261204b';
 import {
   groupBillsIntoBuckets,
   renderKpis,
@@ -13,8 +13,10 @@ import {
   renderRewardsTab,
   getHistoryForItem,
   renderHistoryModal,
+  renderVaultTab,
   refreshIcons
-} from './ui.js?v=20261202b';
+} from './ui.js?v=20261204b';
+import { encryptVaultPayload, decryptVaultPayload, cleanDigits } from './vault.js?v=20261204b';
 
 const state = {
   config: loadConfig(),
@@ -37,6 +39,11 @@ const state = {
   transactionsAudit: [],
   rateHistory: [],
   receipts: [],
+  cardVault: [],
+  vaultPassphrase: null,
+  decryptedVault: [],
+  revealedVaultRows: new Set(),
+  vaultEditTarget: null,
   safeToSpendMonth: '',
   showQuickSpendForm: false,
   historyTarget: null,
@@ -85,7 +92,202 @@ function renderAll() {
   renderCardsTables(state);
   renderMortgageTab(state);
   renderRewardsTab(state);
+  renderVaultTab(state);
+  
+// =============================================================================
+// ENCRYPTED CARD VAULT HANDLERS
+// =============================================================================
+
+async function decryptAllVaultEntries(passphrase) {
+  const results = [];
+  for (const row of state.cardVault || []) {
+    const data = await decryptVaultPayload(row.encryptedPayload, passphrase);
+    results.push({
+      row: row.row,
+      cardName: row.cardName,
+      last4: row.last4,
+      network: row.network,
+      updatedAt: row.updatedAt,
+      ...data
+    });
+  }
+  state.decryptedVault = results;
+}
+
+async function handleUnlockVault(e) {
+  e.preventDefault();
+  const input = document.getElementById('input-vault-passphrase');
+  const errBox = document.getElementById('vault-unlock-error');
+  const btn = document.getElementById('btn-unlock-vault');
+  const pass = input.value;
+  errBox.classList.add('hidden');
+
+  if (!pass || pass.length < 6) {
+    errBox.textContent = 'Passphrase must be at least 6 characters.';
+    errBox.classList.remove('hidden');
+    return;
+  }
+
+  btn.disabled = true;
+  btn.textContent = 'Decrypting...';
+  try {
+    await decryptAllVaultEntries(pass);
+    state.vaultPassphrase = pass;
+    input.value = '';
+    renderVaultTab(state);
+    refreshIcons();
+    showToast('Card Vault unlocked locally.');
+  } catch (err) {
+    errBox.textContent = err.message || 'Incorrect vault passphrase.';
+    errBox.classList.remove('hidden');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Unlock Vault';
+  }
+}
+
+function handleLockVault() {
+  state.vaultPassphrase = null;
+  state.decryptedVault = [];
+  state.revealedVaultRows.clear();
+  state.vaultEditTarget = null;
+  const grid = document.getElementById('vault-cards-grid');
+  if (grid) grid.innerHTML = '';
+  renderVaultTab(state);
   refreshIcons();
+  showToast('Card Vault locked and cleared from memory.');
+}
+
+function openVaultModal(editIdx = null) {
+  const modal = document.getElementById('vault-modal');
+  const title = document.getElementById('vault-modal-title');
+  const form = document.getElementById('vault-card-form');
+  form.reset();
+
+  if (editIdx !== null && state.decryptedVault[editIdx]) {
+    const c = state.decryptedVault[editIdx];
+    state.vaultEditTarget = c;
+    title.textContent = 'Edit ' + c.cardName;
+    document.getElementById('vault-input-name').value = c.cardName || '';
+    document.getElementById('vault-input-network').value = c.network || 'Visa';
+    document.getElementById('vault-input-holder').value = c.nameOnCard || '';
+    document.getElementById('vault-input-number').value = c.cardNumber || '';
+    document.getElementById('vault-input-exp').value = c.expiration || '';
+    document.getElementById('vault-input-cvc').value = c.cvc || '';
+    document.getElementById('vault-input-zip').value = c.billingZip || '';
+    document.getElementById('vault-input-notes').value = c.notes || '';
+  } else {
+    state.vaultEditTarget = null;
+    title.textContent = 'Add Card to Vault';
+  }
+  modal.classList.remove('hidden');
+}
+
+function closeVaultModal() {
+  document.getElementById('vault-modal').classList.add('hidden');
+  state.vaultEditTarget = null;
+}
+
+async function handleSaveVaultCard(e) {
+  e.preventDefault();
+  if (!state.vaultPassphrase) {
+    showToast('Unlock the Card Vault first.', true);
+    return;
+  }
+  const btn = document.getElementById('btn-save-vault-card');
+  btn.disabled = true;
+  btn.textContent = 'Encrypting...';
+  try {
+    const cardName = document.getElementById('vault-input-name').value.trim();
+    const network = document.getElementById('vault-input-network').value;
+    const nameOnCard = document.getElementById('vault-input-holder').value.trim();
+    const cardNumber = cleanDigits(document.getElementById('vault-input-number').value);
+    const expiration = document.getElementById('vault-input-exp').value.trim();
+    const cvc = cleanDigits(document.getElementById('vault-input-cvc').value);
+    const billingZip = document.getElementById('vault-input-zip').value.trim();
+    const notes = document.getElementById('vault-input-notes').value.trim();
+
+    if (cardNumber.length < 13 || cardNumber.length > 19) {
+      throw new Error('Enter a valid card number (13–19 digits).');
+    }
+
+    const last4 = cardNumber.slice(-4);
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const encryptedPayload = await encryptVaultPayload(
+      { cardNumber, expiration, cvc, nameOnCard, billingZip, notes },
+      state.vaultPassphrase
+    );
+
+    if (state.vaultEditTarget) {
+      const r = state.vaultEditTarget.row;
+      await batchUpdateCells(
+        state.config.SPREADSHEET_ID,
+        state.accessToken,
+        [{ range: `Card_Vault!A${r}:E${r}`, values: [[cardName, last4, network, encryptedPayload, todayIso]] }],
+        handleSignOut
+      );
+    } else {
+      await appendRow(
+        state.config.SPREADSHEET_ID,
+        state.accessToken,
+        'Card_Vault!A:E',
+        [cardName, last4, network, encryptedPayload, todayIso],
+        handleSignOut
+      );
+    }
+
+    closeVaultModal();
+    await syncFromSheets();
+    showToast(`Encrypted & saved ${cardName} (•••• ${last4}) to Google Sheets.`);
+  } catch (err) {
+    showToast(err.message || 'Failed to save encrypted card.', true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Encrypt & Save';
+  }
+}
+
+document.getElementById('vault-unlock-form').addEventListener('submit', handleUnlockVault);
+document.getElementById('btn-lock-vault').addEventListener('click', handleLockVault);
+document.getElementById('btn-add-vault-card').addEventListener('click', () => openVaultModal(null));
+document.getElementById('btn-close-vault-modal').addEventListener('click', closeVaultModal);
+document.getElementById('btn-cancel-vault-modal').addEventListener('click', closeVaultModal);
+document.getElementById('vault-card-form').addEventListener('submit', handleSaveVaultCard);
+
+document.getElementById('vault-cards-grid').addEventListener('click', async (e) => {
+  const revBtn = e.target.closest('[data-vault-reveal]');
+  if (revBtn) {
+    const r = parseInt(revBtn.dataset.vaultReveal, 10);
+    if (state.revealedVaultRows.has(r)) state.revealedVaultRows.delete(r);
+    else state.revealedVaultRows.add(r);
+    renderVaultTab(state);
+    refreshIcons();
+    return;
+  }
+  const editBtn = e.target.closest('[data-vault-edit]');
+  if (editBtn) {
+    openVaultModal(parseInt(editBtn.dataset.vaultEdit, 10));
+    return;
+  }
+  const copyBtn = e.target.closest('[data-vault-copy]');
+  if (copyBtn) {
+    const idx = parseInt(copyBtn.dataset.vaultCopy, 10);
+    const field = copyBtn.dataset.vaultField;
+    const entry = state.decryptedVault[idx];
+    if (!entry) return;
+    const val = String(entry[field] || '');
+    if (!val) return;
+    try {
+      await navigator.clipboard.writeText(val);
+      const labelMap = { cardNumber: 'Card number', expiration: 'Expiration', cvc: 'CVC', nameOnCard: 'Name on card' };
+      showToast(`Copied ${labelMap[field] || field} for ${entry.cardName}.`);
+    } catch (_) {
+      showToast('Clipboard blocked by browser — tap Show to view.', true);
+    }
+  }
+});
+
+refreshIcons();
 }
 
 async function syncFromSheets() {
@@ -94,6 +296,9 @@ async function syncFromSheets() {
   try {
     const parsed = await fetchAllSheetData(state.config.SPREADSHEET_ID, state.accessToken, handleSignOut);
     Object.assign(state, parsed);
+    if (state.vaultPassphrase) {
+      await decryptAllVaultEntries(state.vaultPassphrase);
+    }
     renderAll();
     const now = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     document.getElementById('kpi-sync-time').textContent = 'Synced ' + now;
@@ -202,6 +407,11 @@ function handleSignOut() {
   state.transactionsAudit = [];
   state.rateHistory = [];
   state.receipts = [];
+  state.cardVault = [];
+  state.vaultPassphrase = null;
+  state.decryptedVault = [];
+  state.revealedVaultRows.clear();
+  state.vaultEditTarget = null;
   state.safeToSpendMonth = '';
   state.showQuickSpendForm = false;
   state.historyTarget = null;
@@ -221,7 +431,8 @@ function handleSignOut() {
     'allocation-legend',
     'rewards-grid',
     'action-items-banner',
-    'history-modal-body'
+    'history-modal-body',
+    'vault-cards-grid'
   ].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.innerHTML = '';
@@ -442,7 +653,7 @@ function switchTab(tabName) {
     btn.classList.toggle('border-transparent', !active);
     btn.classList.toggle('text-slate-400', !active);
   });
-  ['projector', 'bills', 'cards', 'rewards', 'mortgage'].forEach((name) => {
+  ['projector', 'bills', 'cards', 'rewards', 'vault', 'mortgage'].forEach((name) => {
     document.getElementById('panel-' + name).classList.toggle('hidden', name !== tabName);
   });
 }
