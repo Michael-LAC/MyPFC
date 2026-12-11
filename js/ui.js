@@ -1318,42 +1318,79 @@ export function computeSafeToSpend(state, monthKey) {
 
   const monthlyCap = Math.max(0, monthlyIncome - monthlyOutflow - zeroAprMins);
 
-  // Merge Transactions_Audit + Receipts (deduplicated by date + amount)
+  // Merge Transactions_Audit + Receipts (dedup exact date+amount OR matching merchant+amount within +/-5 days)
+  const parseDayMs = (iso) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+    return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : NaN;
+  };
+  const normMerchant = (name) =>
+    String(name || '')
+      .toLowerCase()
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\.com\b/g, '')
+      .replace(/^the\s+/, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+  const merchantsMatch = (a, b) => {
+    const na = normMerchant(a);
+    const nb = normMerchant(b);
+    if (!na || !nb) return false;
+    if (na === nb || na.includes(nb) || nb.includes(na)) return true;
+    const tokA = na.split(' ').filter((w) => w.length >= 3);
+    const tokB = nb.split(' ').filter((w) => w.length >= 3);
+    return tokA.length > 0 && tokB.length > 0 && tokA[0] === tokB[0];
+  };
+  const DEDUP_WINDOW_MS = 5 * 86400000;
+
   const merged = [];
-  const seen = new Set();
   (state.transactionsAudit || []).forEach((t) => {
-    const key = `${t.date}|${Number(t.amount).toFixed(2)}`;
-    seen.add(key);
     merged.push({
       date: t.date,
       merchant: t.merchant,
-      amount: t.amount,
+      amount: Number(t.amount),
       card: t.cardUsed,
       category: t.category || 'Other',
       itemsSummary: t.notes || '',
       source: 'Audit',
-      sourceLink: ''
+      sourceLink: '',
+      _receiptMatched: false
     });
   });
   (state.receipts || []).forEach((r) => {
-    const key = `${r.date}|${Number(r.total).toFixed(2)}`;
-    if (seen.has(key)) {
-      const existing = merged.find((m) => `${m.date}|${Number(m.amount).toFixed(2)}` === key);
-      if (existing) {
-        if (r.itemsSummary && !existing.itemsSummary) existing.itemsSummary = r.itemsSummary;
-        if (r.sourceLink && !existing.sourceLink) existing.sourceLink = r.sourceLink;
-      }
+    const rAmt = Number(r.total);
+    const rMs = parseDayMs(r.date);
+    const existing =
+      merged.find(
+        (m) => !m._receiptMatched && m.date === r.date && Math.abs(m.amount - rAmt) < 0.005
+      ) ||
+      merged.find((m) => {
+        if (m._receiptMatched || Math.abs(m.amount - rAmt) >= 0.005) return false;
+        const mMs = parseDayMs(m.date);
+        return (
+          Number.isFinite(rMs) &&
+          Number.isFinite(mMs) &&
+          Math.abs(rMs - mMs) <= DEDUP_WINDOW_MS &&
+          merchantsMatch(m.merchant, r.merchant)
+        );
+      });
+
+    if (existing) {
+      existing._receiptMatched = true;
+      if (r.date) existing.date = r.date;
+      if (r.itemsSummary) existing.itemsSummary = r.itemsSummary;
+      if (r.sourceLink) existing.sourceLink = r.sourceLink;
+      if (r.source) existing.source = r.source;
     } else {
-      seen.add(key);
       merged.push({
         date: r.date,
         merchant: r.merchant,
-        amount: r.total,
+        amount: rAmt,
         card: r.paymentMethod || 'Card',
         category: r.category || 'Other',
         itemsSummary: r.itemsSummary || '',
         source: r.source || 'Receipt',
-        sourceLink: r.sourceLink || ''
+        sourceLink: r.sourceLink || '',
+        _receiptMatched: true
       });
     }
   });

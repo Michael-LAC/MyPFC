@@ -19,7 +19,7 @@ import {
   renderHistoryModal,
   renderVaultTab,
   refreshIcons
-} from './ui.js?v=20261205a';
+} from './ui.js?v=20261210a';
 import { encryptVaultPayload, decryptVaultPayload, cleanDigits } from './vault.js?v=20261205a';
 
 const state = {
