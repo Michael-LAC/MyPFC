@@ -1,4 +1,4 @@
-import { SHEET_RANGES } from './config.js?v=20261204c';
+import { SHEET_RANGES } from './config.js?v=20261205a';
 
 function parseNum(val) {
   const cleaned = String(val ?? '').replace(/[^0-9.-]/g, '');
@@ -99,7 +99,8 @@ export async function fetchAllSheetData(spreadsheetId, token, onUnauthorized) {
     rateHistory: parseRateHistory(vr[10]?.values || []),
     receipts: parseReceipts(vr[11]?.values || []),
     cardVault: parseCardVault(vr[12]?.values || []),
-    checkingLedger: parseCheckingLedger(vr[13]?.values || [])
+    checkingLedger: parseCheckingLedger(vr[13]?.values || []),
+    syncLog: parseSyncLog(vr[14]?.values || [])
   };
 }
 
@@ -378,4 +379,35 @@ function parseCheckingLedger(rows) {
       runningBalance: parseNum(r[5])
     }))
     .filter((tx) => /^\d{4}-\d{2}-\d{2}$/.test(tx.date) && tx.description);
+}
+
+function parseSheetTimestamp(val) {
+  if (val === null || val === undefined || val === '') return '';
+  if (typeof val === 'number' && val > 20000 && val < 100000) {
+    const ms = Date.UTC(1899, 11, 30) + Math.round(val * 86400000);
+    const d = new Date(ms);
+    const y = d.getUTCFullYear();
+    const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const day = String(d.getUTCDate()).padStart(2, '0');
+    const hh = String(d.getUTCHours()).padStart(2, '0');
+    const mm = String(d.getUTCMinutes()).padStart(2, '0');
+    return `${y}-${mo}-${day} ${hh}:${mm}`;
+  }
+  return String(val).trim();
+}
+
+function parseSyncLog(rows) {
+  return rows
+    .map((r, idx) => ({
+      row: idx + 2,
+      timestamp: parseSheetTimestamp(r[0]),
+      periodLabel: String(r[1] ?? '').trim(),
+      status: String(r[2] ?? '').trim() || 'Unread',
+      headline: String(r[3] ?? '').trim(),
+      highlights: String(r[4] ?? '').trim(),
+      cashFlowNote: String(r[5] ?? '').trim(),
+      safeToSpendNote: String(r[6] ?? '').trim(),
+      readAt: parseSheetTimestamp(r[7])
+    }))
+    .filter((s) => s.timestamp && (s.headline || s.highlights));
 }

@@ -1,6 +1,6 @@
-import { loadConfig } from './config.js?v=20261204c';
-import { requestGoogleToken, verifyAuthorizedUser, revokeGoogleToken } from './auth.js?v=20261204c';
-import { fetchAllSheetData, batchUpdateCells, appendRow } from './sheets.js?v=20261204c';
+import { loadConfig } from './config.js?v=20261205a';
+import { requestGoogleToken, verifyAuthorizedUser, revokeGoogleToken } from './auth.js?v=20261205a';
+import { fetchAllSheetData, batchUpdateCells, appendRow } from './sheets.js?v=20261205a';
 import {
   groupBillsIntoBuckets,
   renderKpis,
@@ -12,13 +12,15 @@ import {
   renderCardsTables,
   renderMortgageTab,
   renderActionItemsBanner,
+  renderSyncDigestBanner,
+  buildSyncDigest,
   renderRewardsTab,
   getHistoryForItem,
   renderHistoryModal,
   renderVaultTab,
   refreshIcons
-} from './ui.js?v=20261204c';
-import { encryptVaultPayload, decryptVaultPayload, cleanDigits } from './vault.js?v=20261204c';
+} from './ui.js?v=20261205a';
+import { encryptVaultPayload, decryptVaultPayload, cleanDigits } from './vault.js?v=20261205a';
 
 const state = {
   config: loadConfig(),
@@ -43,6 +45,8 @@ const state = {
   receipts: [],
   cardVault: [],
   checkingLedger: [],
+  syncLog: [],
+  showSyncHistory: false,
   showCashFlowHistory: false,
   historyLedgerYear: '',
   expandedHistoryMonths: new Set(),
@@ -94,6 +98,7 @@ function clearLoginError() {
 
 function renderAll() {
   renderKpis(state);
+  renderSyncDigestBanner(state);
   renderActionItemsBanner(state);
   renderProjectorTab(state);
   renderCheckingHistoryPanel(state);
@@ -350,6 +355,54 @@ if (checkingHistoryPanel) {
         inp.focus();
         inp.setSelectionRange(inp.value.length, inp.value.length);
       }
+    }
+  });
+}
+
+async function handleMarkSyncDigestRead() {
+  const digest = buildSyncDigest(state.syncLog);
+  if (!digest.allUnreadRows.length) return;
+  const now = new Date();
+  const readAt =
+    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ` +
+    `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+  const updates = [];
+  digest.allUnreadRows.forEach((r) => {
+    updates.push({ range: `Sync_Log!C${r}`, values: [['Read']] });
+    updates.push({ range: `Sync_Log!H${r}`, values: [[readAt]] });
+  });
+
+  try {
+    await batchUpdateCells(state.config.SPREADSHEET_ID, state.accessToken, updates, handleSignOut);
+    state.syncLog.forEach((item) => {
+      if (digest.allUnreadRows.includes(item.row)) {
+        item.status = 'Read';
+        item.readAt = readAt;
+      }
+    });
+    state.showSyncHistory = false;
+    renderSyncDigestBanner(state);
+    refreshIcons();
+    showToast('Sync digest marked as read. Next sync will start fresh.');
+  } catch (err) {
+    showToast(err.message || 'Failed to mark sync digest as read.', true);
+  }
+}
+
+const syncDigestBanner = document.getElementById('sync-digest-banner');
+if (syncDigestBanner) {
+  syncDigestBanner.addEventListener('click', (e) => {
+    if (e.target.closest('#btn-toggle-sync-history')) {
+      state.showSyncHistory = !state.showSyncHistory;
+      renderSyncDigestBanner(state);
+      refreshIcons();
+      return;
+    }
+    const markBtn = e.target.closest('#btn-mark-sync-read');
+    if (markBtn) {
+      markBtn.disabled = true;
+      handleMarkSyncDigestRead();
     }
   });
 }
@@ -891,7 +944,8 @@ document.getElementById('audit-card-pills').addEventListener('click', (e) => {
 document.getElementById('action-items-banner').addEventListener('click', (e) => {
   if (e.target.closest('#btn-toggle-todos')) {
     state.showAllTodos = !state.showAllTodos;
-    renderActionItemsBanner(state);
+    renderSyncDigestBanner(state);
+  renderActionItemsBanner(state);
     refreshIcons();
     return;
   }
@@ -1034,6 +1088,54 @@ if (checkingHistoryPanel) {
         inp.focus();
         inp.setSelectionRange(inp.value.length, inp.value.length);
       }
+    }
+  });
+}
+
+async function handleMarkSyncDigestRead() {
+  const digest = buildSyncDigest(state.syncLog);
+  if (!digest.allUnreadRows.length) return;
+  const now = new Date();
+  const readAt =
+    `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ` +
+    `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+
+  const updates = [];
+  digest.allUnreadRows.forEach((r) => {
+    updates.push({ range: `Sync_Log!C${r}`, values: [['Read']] });
+    updates.push({ range: `Sync_Log!H${r}`, values: [[readAt]] });
+  });
+
+  try {
+    await batchUpdateCells(state.config.SPREADSHEET_ID, state.accessToken, updates, handleSignOut);
+    state.syncLog.forEach((item) => {
+      if (digest.allUnreadRows.includes(item.row)) {
+        item.status = 'Read';
+        item.readAt = readAt;
+      }
+    });
+    state.showSyncHistory = false;
+    renderSyncDigestBanner(state);
+    refreshIcons();
+    showToast('Sync digest marked as read. Next sync will start fresh.');
+  } catch (err) {
+    showToast(err.message || 'Failed to mark sync digest as read.', true);
+  }
+}
+
+const syncDigestBanner = document.getElementById('sync-digest-banner');
+if (syncDigestBanner) {
+  syncDigestBanner.addEventListener('click', (e) => {
+    if (e.target.closest('#btn-toggle-sync-history')) {
+      state.showSyncHistory = !state.showSyncHistory;
+      renderSyncDigestBanner(state);
+      refreshIcons();
+      return;
+    }
+    const markBtn = e.target.closest('#btn-mark-sync-read');
+    if (markBtn) {
+      markBtn.disabled = true;
+      handleMarkSyncDigestRead();
     }
   });
 }

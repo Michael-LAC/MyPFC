@@ -1,5 +1,5 @@
-import { BUCKET_DEFS } from './config.js?v=20261204c';
-import { formatCardNumber, maskCardNumber } from './vault.js?v=20261204c';
+import { BUCKET_DEFS } from './config.js?v=20261205a';
+import { formatCardNumber, maskCardNumber } from './vault.js?v=20261205a';
 import {
   monthlyEquivalent,
   computePromoMonthsLeft,
@@ -8,7 +8,7 @@ import {
   projectCashFlow,
   isSeasonalUtility,
   forecastSeasonalUtilityAmount
-} from './projector.js?v=20261204c';
+} from './projector.js?v=20261205a';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -2068,4 +2068,189 @@ export function renderCheckingHistoryPanel(state) {
 
       <div class="space-y-2">${monthsHtml}</div>
     </div>`;
+}
+
+// =============================================================================
+// ROLLED-UP SYNC DIGEST BANNER (UNREAD SYNCS UP TO 7 DAYS)
+// =============================================================================
+
+export function parseLocalTimestampMs(ts) {
+  const s = String(ts || '').trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T\s](\d{1,2}):(\d{2}))?/);
+  if (!m) return NaN;
+  const [, y, mo, d, hh = '0', mm = '0'] = m;
+  return new Date(Number(y), Number(mo) - 1, Number(d), Number(hh), Number(mm), 0, 0).getTime();
+}
+
+export function buildSyncDigest(syncLog, nowMs = Date.now(), maxAgeDays = 7) {
+  const all = (Array.isArray(syncLog) ? syncLog : [])
+    .map((entry) => ({ ...entry, ms: parseLocalTimestampMs(entry.timestamp) }))
+    .filter((entry) => Number.isFinite(entry.ms))
+    .sort((a, b) => b.ms - a.ms);
+
+  const cutoffMs = nowMs - maxAgeDays * 86400000;
+  const allUnread = all.filter((e) => !/^read$/i.test(e.status));
+  const unreadInWindow = allUnread.filter((e) => e.ms >= cutoffMs);
+
+  const rawHighlights = [];
+  const seenText = new Set();
+  unreadInWindow.forEach((e) => {
+    const parts = String(e.highlights || '')
+      .split('|')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    parts.forEach((txt) => {
+      if (/^no new changes?$/i.test(txt)) return;
+      const key = txt.toLowerCase();
+      if (!seenText.has(key)) {
+        seenText.add(key);
+        rawHighlights.push({
+          period: e.periodLabel || e.timestamp.slice(5, 16),
+          text: txt
+        });
+      }
+    });
+  });
+
+  const latest = unreadInWindow[0] || all[0] || null;
+  const oldestUnread = unreadInWindow.length ? unreadInWindow[unreadInWindow.length - 1] : null;
+  let rangeLabel = '';
+  if (unreadInWindow.length === 1) {
+    rangeLabel = latest.periodLabel || latest.timestamp;
+  } else if (unreadInWindow.length > 1) {
+    const startLbl = (oldestUnread.periodLabel || oldestUnread.timestamp.slice(5, 10)).split('·')[0].trim();
+    const endLbl = (latest.periodLabel || latest.timestamp.slice(5, 10)).split('·')[0].trim();
+    rangeLabel = startLbl === endLbl ? `${endLbl} (${unreadInWindow.length} syncs)` : `${startLbl} – ${endLbl} (${unreadInWindow.length} syncs)`;
+  }
+
+  return {
+    all,
+    unreadInWindow,
+    allUnreadRows: allUnread.map((e) => e.row),
+    highlights: rawHighlights,
+    latest,
+    rangeLabel,
+    recentHistory: all.slice(0, 10)
+  };
+}
+
+export function renderSyncDigestBanner(state) {
+  const box = document.getElementById('sync-digest-banner');
+  if (!box) return;
+
+  const digest = buildSyncDigest(state.syncLog);
+  if (!digest.all.length) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+
+  box.classList.remove('hidden');
+
+  const historyDrawerHtml = state.showSyncHistory
+    ? `
+      <div class="mt-2 pt-2.5 border-t border-slate-800/80 divide-y divide-slate-800/60 max-h-64 overflow-y-auto text-xs">
+        ${digest.recentHistory
+          .map((e) => {
+            const isRead = /^read$/i.test(e.status);
+            return `
+              <div class="py-2 space-y-0.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <span class="font-mono text-[11px] text-slate-400">${escapeHtml(e.periodLabel || e.timestamp)}</span>
+                    <span class="font-medium text-white">${escapeHtml(e.headline || 'Sync check')}</span>
+                  </div>
+                  <span class="text-[10px] px-1.5 py-0.5 rounded ${isRead ? 'bg-slate-800 text-slate-400' : 'bg-sky-500/15 text-sky-300 border border-sky-500/30'}">${isRead ? 'Read' : 'Unread'}</span>
+                </div>
+                ${e.highlights ? `<p class="text-[11px] text-slate-400">${escapeHtml(e.highlights.replace(/\s*\|\s*/g, ' · '))}</p>` : ''}
+              </div>`;
+          })
+          .join('')}
+      </div>`
+    : '';
+
+  // Caught-up state: quiet single-line bar with optional history peek
+  if (!digest.unreadInWindow.length) {
+    box.className = 'bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 space-y-2';
+    box.innerHTML = `
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 text-xs text-slate-400">
+          <span class="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-emerald-500/15 text-emerald-300">
+            <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+          </span>
+          <span class="text-slate-200 font-medium">Sync digest caught up</span>
+          <span>· Last check ${escapeHtml(digest.latest?.periodLabel || digest.latest?.timestamp || '')}</span>
+        </div>
+        <button id="btn-toggle-sync-history" type="button" class="text-xs font-medium text-indigo-400 hover:text-indigo-300 transition">
+          ${state.showSyncHistory ? 'Hide recent log' : `View recent (${digest.recentHistory.length})`}
+        </button>
+      </div>
+      ${historyDrawerHtml}
+    `;
+    return;
+  }
+
+  // Unread rolled-up digest state (up to 7 days)
+  box.className = 'bg-slate-900 border border-sky-500/35 rounded-xl p-4 space-y-3 fade-in';
+  const highlightsHtml = digest.highlights.length
+    ? `
+      <ul class="space-y-1.5 text-xs text-slate-200">
+        ${digest.highlights
+          .map(
+            (h) => `
+          <li class="flex items-start gap-2">
+            <span class="shrink-0 mt-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 border border-slate-700/80">${escapeHtml(h.period)}</span>
+            <span class="leading-relaxed">${escapeHtml(h.text)}</span>
+          </li>`
+          )
+          .join('')}
+      </ul>`
+    : `<p class="text-xs text-slate-300">All quiet across ${digest.unreadInWindow.length} sync${digest.unreadInWindow.length === 1 ? '' : 's'} — no new bills, receipts, or card statement changes.</p>`;
+
+  const snapshotHtml =
+    digest.latest?.cashFlowNote || digest.latest?.safeToSpendNote
+      ? `
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-800/80 text-[11px]">
+          ${
+            digest.latest.cashFlowNote
+              ? `<div class="bg-slate-950/70 border border-slate-800/80 rounded-lg px-3 py-2">
+                   <span class="text-slate-400 font-medium">Cash Flow: </span>
+                   <span class="text-slate-200">${escapeHtml(digest.latest.cashFlowNote)}</span>
+                 </div>`
+              : ''
+          }
+          ${
+            digest.latest.safeToSpendNote
+              ? `<div class="bg-slate-950/70 border border-slate-800/80 rounded-lg px-3 py-2">
+                   <span class="text-slate-400 font-medium">Safe-to-Spend: </span>
+                   <span class="text-emerald-300">${escapeHtml(digest.latest.safeToSpendNote)}</span>
+                 </div>`
+              : ''
+          }
+        </div>`
+      : '';
+
+  box.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-sky-500/20 text-sky-300">
+          <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+        </span>
+        <h2 class="text-xs sm:text-sm font-semibold text-white">Sync Digest</h2>
+        <span class="text-[11px] px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-200 border border-sky-500/30 font-medium">${escapeHtml(digest.rangeLabel)}</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btn-toggle-sync-history" type="button" class="text-xs font-medium text-slate-400 hover:text-white transition">
+          ${state.showSyncHistory ? 'Hide log' : 'History'}
+        </button>
+        <button id="btn-mark-sync-read" type="button" class="inline-flex items-center gap-1.5 text-xs font-medium bg-sky-600 hover:bg-sky-500 text-white px-3 py-1.5 rounded-lg transition">
+          <i data-lucide="check-check" class="w-3.5 h-3.5"></i>
+          <span>Mark as read</span>
+        </button>
+      </div>
+    </div>
+    ${highlightsHtml}
+    ${snapshotHtml}
+    ${historyDrawerHtml}
+  `;
 }
