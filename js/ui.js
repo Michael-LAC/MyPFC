@@ -1318,7 +1318,7 @@ export function computeSafeToSpend(state, monthKey) {
 
   const monthlyCap = Math.max(0, monthlyIncome - monthlyOutflow - zeroAprMins);
 
-  // Merge Transactions_Audit + Receipts (dedup exact date+amount OR matching merchant+amount within +/-5 days)
+  // Merge Transactions_Audit + Receipts (dedup exact date+amount, merchant+amount within +/-5d, OR dining tip drift on same card within +/-5d)
   const parseDayMs = (iso) => {
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
     return m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : NaN;
@@ -1340,6 +1340,17 @@ export function computeSafeToSpend(state, monthKey) {
     const tokB = nb.split(' ').filter((w) => w.length >= 3);
     return tokA.length > 0 && tokB.length > 0 && tokA[0] === tokB[0];
   };
+  const extractLast4 = (card) => {
+    const m = /(\d{4})/.exec(String(card || ''));
+    return m ? m[1] : '';
+  };
+  const cardsCompatible = (a, b) => {
+    const la = extractLast4(a);
+    const lb = extractLast4(b);
+    return !la || !lb || la === lb;
+  };
+  const isDiningCategory = (cat) =>
+    /dining|restaurant|food|bar|cafe|pizza|grill|bakery/i.test(String(cat || ''));
   const DEDUP_WINDOW_MS = 5 * 86400000;
 
   const merged = [];
@@ -1371,6 +1382,19 @@ export function computeSafeToSpend(state, monthKey) {
           Number.isFinite(mMs) &&
           Math.abs(rMs - mMs) <= DEDUP_WINDOW_MS &&
           merchantsMatch(m.merchant, r.merchant)
+        );
+      }) ||
+      merged.find((m) => {
+        if (m._receiptMatched || !(rAmt > 0) || m.amount <= rAmt) return false;
+        if (!isDiningCategory(m.category) && !isDiningCategory(r.category)) return false;
+        if (!cardsCompatible(m.card, r.paymentMethod)) return false;
+        const mMs = parseDayMs(m.date);
+        return (
+          Number.isFinite(rMs) &&
+          Number.isFinite(mMs) &&
+          Math.abs(rMs - mMs) <= DEDUP_WINDOW_MS &&
+          merchantsMatch(m.merchant, r.merchant) &&
+          m.amount <= rAmt * 1.35 + 0.01
         );
       });
 
