@@ -572,7 +572,6 @@ function renderDay() {
   if (!day) return;
   const items = SCHEDULE_ITEMS.filter(it => it.dayId === day.id);
   const dayTotal = items.reduce((s, it) => s + getItemCost(it), 0);
-  const hasWine = items.some(it => it.isWine);
   const hidePrice = isPriceHidden();
 
   document.getElementById('dayOverview').innerHTML = `
@@ -594,24 +593,6 @@ function renderDay() {
       </div>
     </div>
   `;
-
-  const bBanner = document.getElementById('breakfastBanner');
-  if (hasWine) {
-    const checked = Boolean(state.breakfastOk[day.id]);
-    bBanner.classList.remove('hidden');
-    bBanner.innerHTML = `
-      <label class="flex items-center gap-3 p-3 rounded-2xl border cursor-pointer transition ${checked ? 'bg-emerald-500/10 border-emerald-400/25 text-emerald-200' : 'bg-amber-500/10 border-amber-400/25 text-amber-200'}">
-        <input type="checkbox" id="breakfastCheck" class="w-4 h-4 rounded accent-emerald-400 shrink-0" ${checked ? 'checked' : ''} />
-        <div class="text-xs leading-snug">
-          <strong class="block">${checked ? 'Winery-Day Breakfast Planned ✓' : 'Winery-Day Breakfast Rule for Anthony'}</strong>
-          <span class="opacity-80">${checked ? 'Ready for wine today!' : 'Cook breakfast at Manor Club before heading out for wine.'}</span>
-        </div>
-      </label>
-    `;
-  } else {
-    bBanner.classList.add('hidden');
-    bBanner.innerHTML = '';
-  }
 
   const container = document.getElementById('timelineContainer');
   container.classList.remove('day-fade');
@@ -1109,13 +1090,6 @@ document.getElementById('prevDayBtn').addEventListener('click', () => goToDay(st
 document.getElementById('nextDayBtn').addEventListener('click', () => goToDay(state.dayIdx + 1));
 document.getElementById('footerPrevBtn').addEventListener('click', () => goToDay(state.dayIdx - 1));
 document.getElementById('footerNextBtn').addEventListener('click', () => goToDay(state.dayIdx + 1));
-
-document.getElementById('breakfastBanner').addEventListener('change', e => {
-  if (e.target.id === 'breakfastCheck') {
-    state.breakfastOk[DAYS[state.dayIdx].id] = e.target.checked;
-    renderAll();
-  }
-});
 
 document.getElementById('nearbyContainer').addEventListener('click', e => {
   const btn = e.target.closest('#toggleNearbyBtn');

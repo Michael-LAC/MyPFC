@@ -508,7 +508,7 @@ function openVacationArea() {
   const frame = document.getElementById('vacation-frame');
   if (frame) {
     if (!state.vacationLoaded) {
-      frame.src = './vacation/index.html?v=20261212a';
+      frame.src = './vacation/index.html?v=20261212b';
       state.vacationLoaded = true;
     } else {
       postVacationAuth(true);
