@@ -20,6 +20,17 @@
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <link rel="stylesheet" href="./css/styles.css?v=20261205a" />
+  <style>
+    #vacation-shell.vacation-shell-light { background-color: #f4f7f6 !important; color: #0f172a !important; }
+    #vacation-shell.vacation-shell-light header { background-color: rgba(255,255,255,0.95) !important; border-color: rgba(15,23,42,0.1) !important; }
+    #vacation-shell.vacation-shell-light header span.text-white { color: #0f172a !important; }
+    #vacation-shell.vacation-shell-light #vacation-user-badge { color: #047857 !important; }
+    #vacation-shell.vacation-shell-light #btn-vacation-sync { background-color: #ecfdf5 !important; border-color: #a7f3d0 !important; color: #047857 !important; }
+    #vacation-shell.vacation-shell-light #btn-back-to-finances,
+    #vacation-shell.vacation-shell-light #link-open-vacation-sheet { background-color: #f1f5f9 !important; border-color: #cbd5e1 !important; color: #1e293b !important; }
+    #vacation-shell.vacation-shell-light #btn-vacation-signout { background-color: #fff1f2 !important; border-color: #fecdd3 !important; color: #be123c !important; }
+    #vacation-shell.vacation-shell-light #vacation-frame { background-color: #f4f7f6 !important; }
+  </style>
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen antialiased selection:bg-indigo-500/30 selection:text-indigo-200">
 
@@ -742,6 +753,6 @@
   <!-- Toast -->
   <div id="toast" class="hidden fixed bottom-5 right-5 z-50 max-w-sm bg-slate-800 border border-slate-700 text-slate-100 text-xs font-medium px-4 py-3 rounded-xl shadow-xl fade-in"></div>
 
-  <script type="module" src="./js/app.js?v=20261211b"></script>
+  <script type="module" src="./js/app.js?v=20261212a"></script>
 </body>
 </html>

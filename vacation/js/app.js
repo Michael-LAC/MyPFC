@@ -1,4 +1,7 @@
-// Virginia Holiday Trip — State, UI Rendering, Wheel Time Picker & Event Wiring
+// Virginia Holiday Trip — State, Media Gallery, Theme, Role Privacy, Sheet Sync & Event Wiring
+
+const THEME_STORAGE_KEY = 'va_holiday_theme_v1';
+const THEME_USER_SET_KEY = 'va_holiday_theme_user_set_v1';
 
 function createDefaultState() {
   const times = {};
@@ -10,7 +13,19 @@ function createDefaultState() {
   });
   const todos = {};
   DEFAULT_TODOS.forEach(t => { todos[t.id] = Boolean(t.done); });
-  return { dayIdx: 1, times, addons, breakfastOk: {}, todos, nearbyOpen: { '2026-12-16': true }, selectedNearby: {}, excludedStops: {}, mapStyle: 'dark', focusRichmond: true, previewNearby: false };
+  return {
+    dayIdx: 1,
+    times,
+    addons,
+    breakfastOk: {},
+    todos,
+    nearbyOpen: { '2026-12-16': true },
+    selectedNearby: {},
+    excludedStops: {},
+    mapStyle: 'dark',
+    focusRichmond: true,
+    previewNearby: false
+  };
 }
 
 function loadState() {
@@ -18,17 +33,88 @@ function loadState() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.times && parsed.addons && parsed.todos) { parsed.nearbyOpen = parsed.nearbyOpen || {}; parsed.selectedNearby = parsed.selectedNearby || {}; parsed.excludedStops = parsed.excludedStops || {}; parsed.mapStyle = parsed.mapStyle || 'dark'; if (typeof parsed.focusRichmond !== 'boolean') parsed.focusRichmond = true; if (typeof parsed.previewNearby !== 'boolean') parsed.previewNearby = false; return parsed; }
+      if (parsed && parsed.times && parsed.addons && parsed.todos) {
+        parsed.nearbyOpen = parsed.nearbyOpen || {};
+        parsed.selectedNearby = parsed.selectedNearby || {};
+        parsed.excludedStops = parsed.excludedStops || {};
+        parsed.mapStyle = parsed.mapStyle || 'dark';
+        if (typeof parsed.focusRichmond !== 'boolean') parsed.focusRichmond = true;
+        if (typeof parsed.previewNearby !== 'boolean') parsed.previewNearby = false;
+        return parsed;
+      }
     }
   } catch (e) {}
   return createDefaultState();
 }
 
 let state = loadState();
-let liveChecklist = null; // Array from Google Sheets Checklist tab when connected
-let liveExpenses = [];    // Array from Google Sheets Expenses tab when connected
+let currentUserRole = 'owner'; // 'owner' (Michael) | 'vacation' (Anthony)
+let currentTheme = 'dark';
+let liveChecklist = null;
+let liveExpenses = [];
 let liveStateRow = 2;
 let suppressRemoteSync = false;
+
+function isPriceHidden() {
+  return currentUserRole === 'vacation';
+}
+
+function applyTheme(theme, userTriggered = false) {
+  currentTheme = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', currentTheme);
+  if (userTriggered) {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, currentTheme);
+      localStorage.setItem(THEME_USER_SET_KEY, '1');
+    } catch (_) {}
+    state.mapStyle = currentTheme === 'light' ? 'streets' : 'dark';
+  }
+  const iconEl = document.getElementById('themeToggleIcon');
+  const labelEl = document.getElementById('themeToggleLabel');
+  if (iconEl) {
+    iconEl.setAttribute('data-lucide', currentTheme === 'light' ? 'moon' : 'sun');
+  }
+  if (labelEl) {
+    labelEl.textContent = currentTheme === 'light' ? 'Dark' : 'Light';
+  }
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: 'MYPFC_VACATION_THEME', theme: currentTheme }, window.location.origin);
+    }
+  } catch (_) {}
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function initSavedTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'light' || saved === 'dark') {
+      applyTheme(saved, false);
+      return;
+    }
+  } catch (_) {}
+  applyTheme('dark', false);
+}
+
+function applyRoleVisibility() {
+  const hide = isPriceHidden();
+  const openBudgetBtn = document.getElementById('openBudgetBtn');
+  const budgetBarWrap = document.getElementById('budgetBarWrap');
+  const dockBudgetBtn = document.getElementById('dockBudgetBtn');
+  const bottomDockGrid = document.getElementById('bottomDockGrid');
+
+  if (openBudgetBtn) openBudgetBtn.classList.toggle('hidden', hide);
+  if (budgetBarWrap) budgetBarWrap.classList.toggle('hidden', hide);
+  if (dockBudgetBtn) dockBudgetBtn.classList.toggle('hidden', hide);
+  if (bottomDockGrid) {
+    bottomDockGrid.classList.toggle('grid-cols-2', hide);
+    bottomDockGrid.classList.toggle('grid-cols-3', !hide);
+  }
+  if (hide) {
+    const budgetSheetEl = document.getElementById('budgetSheet');
+    if (budgetSheetEl) budgetSheetEl.classList.add('hidden');
+  }
+}
 
 function getSharedItineraryPayload() {
   return {
@@ -72,6 +158,35 @@ function getAllTodos() {
   }));
 }
 
+function hydrateContentFromSheet(res) {
+  if (Array.isArray(res.daysRows) && res.daysRows.length > 0) {
+    DAYS.splice(0, DAYS.length, ...res.daysRows);
+    if (state.dayIdx >= DAYS.length) state.dayIdx = 0;
+  }
+  if (Array.isArray(res.essentialsRows) && res.essentialsRows.length > 0) {
+    ESSENTIALS.splice(0, ESSENTIALS.length, ...res.essentialsRows);
+  }
+  if (Array.isArray(res.scheduleRows) && res.scheduleRows.length > 0) {
+    SCHEDULE_ITEMS.splice(0, SCHEDULE_ITEMS.length, ...res.scheduleRows);
+    // Ensure new items added in the Sheet have default time/addon entries
+    SCHEDULE_ITEMS.forEach((item) => {
+      if (!state.times[item.id]) state.times[item.id] = item.time;
+      if (!state.addons[item.id]) state.addons[item.id] = {};
+      (item.addons || []).forEach((a) => {
+        if (typeof state.addons[item.id][a.id] !== 'boolean') {
+          state.addons[item.id][a.id] = Boolean(a.on);
+        }
+      });
+    });
+  }
+  if (res.nearbyByDay && Object.keys(res.nearbyByDay).length > 0) {
+    Object.keys(NEARBY_DEALS).forEach((k) => { delete NEARBY_DEALS[k]; });
+    Object.keys(res.nearbyByDay).forEach((dayId) => {
+      NEARBY_DEALS[dayId] = res.nearbyByDay[dayId];
+    });
+  }
+}
+
 async function syncFromVacationSheet(showFeedback = false) {
   if (!window.VacationSheets || !window.VacationSheets.ctx.accessToken) return;
   try {
@@ -81,13 +196,13 @@ async function syncFromVacationSheet(showFeedback = false) {
     liveStateRow = res.stateRow || 2;
 
     suppressRemoteSync = true;
-    // Sync checklist done states into local state.todos
+    hydrateContentFromSheet(res);
+
     if (Array.isArray(liveChecklist)) {
       liveChecklist.forEach((item) => {
         state.todos[item.id] = Boolean(item.done);
       });
     }
-    // Merge shared itinerary edits from Sheet
     if (res.sharedItinerary && res.sharedItinerary.data) {
       const d = res.sharedItinerary.data;
       if (d.times && typeof d.times === 'object') state.times = { ...state.times, ...d.times };
@@ -102,7 +217,7 @@ async function syncFromVacationSheet(showFeedback = false) {
     }
     renderAll();
     if (!document.getElementById('todoSheet').classList.contains('hidden')) renderTodoSheet();
-    if (!document.getElementById('budgetSheet').classList.contains('hidden')) renderBudgetSheet();
+    if (!isPriceHidden() && !document.getElementById('budgetSheet').classList.contains('hidden')) renderBudgetSheet();
     suppressRemoteSync = false;
     if (showFeedback) showToast('Synced shared trip Sheet ✓');
   } catch (err) {
@@ -112,12 +227,32 @@ async function syncFromVacationSheet(showFeedback = false) {
   }
 }
 
-window.onVacationSheetsAuth = function (triggerSync) {
+window.onVacationSheetsAuth = function (triggerSync, role) {
+  currentUserRole = role || 'owner';
+  applyRoleVisibility();
+
+  // Role-based default theme unless user manually toggled before
+  let userHasSetTheme = false;
+  try { userHasSetTheme = localStorage.getItem(THEME_USER_SET_KEY) === '1'; } catch (_) {}
+  if (!userHasSetTheme) {
+    const defaultTheme = currentUserRole === 'vacation' ? 'light' : 'dark';
+    applyTheme(defaultTheme, false);
+    state.mapStyle = defaultTheme === 'light' ? 'streets' : 'dark';
+  } else {
+    applyTheme(currentTheme, false);
+  }
+
+  renderAll();
   if (triggerSync) syncFromVacationSheet(true);
 };
 
 function escapeHtml(s) {
-  return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function fmt(n) { return '$' + Math.round(Number(n) || 0).toLocaleString(); }
@@ -149,25 +284,210 @@ function getTagStyle(tag) {
   return 'bg-white/5 text-zinc-400 border-white/10';
 }
 
-function renderHeader() {
-  const { total } = getTotals();
-  const rem = BUDGET_CAP - total;
-  const pct = Math.min(100, Math.round((total / BUDGET_CAP) * 100));
+// ============================================================================
+// MEDIA HELPERS & SWIPEABLE PHOTO / VIDEO GALLERY LIGHTBOX
+// ============================================================================
 
-  document.getElementById('headerTotalText').textContent = fmt(total);
-  const pill = document.getElementById('headerCushionPill');
-  const bar = document.getElementById('budgetBar');
+function getYouTubeId(url) {
+  if (!url) return '';
+  const m = String(url).match(/(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
+  return m ? m[1] : '';
+}
 
-  if (rem < 0) {
-    pill.textContent = `${fmt(Math.abs(rem))} over`;
-    pill.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-500/25 text-rose-300';
-    bar.className = 'h-full rounded-full bg-rose-500 transition-all duration-300';
-  } else {
-    pill.textContent = `${fmt(rem)} left`;
-    pill.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300';
-    bar.className = 'h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-all duration-300';
+function getItemMedia(item) {
+  const slides = [];
+  const ytId = getYouTubeId(item.videoUrl);
+  if (ytId) {
+    slides.push({
+      type: 'video',
+      videoId: ytId,
+      url: item.videoUrl,
+      thumb: `https://img.youtube.com/vi/${ytId}/hqdefault.jpg`,
+      caption: item.videoLabel || `${item.title} — Video Tour`
+    });
   }
-  bar.style.width = `${pct}%`;
+  (item.images || []).forEach((imgUrl, idx) => {
+    if (!imgUrl) return;
+    slides.push({
+      type: 'image',
+      url: imgUrl,
+      thumb: imgUrl,
+      caption: `${item.title}${item.images.length > 1 ? ` — Photo ${idx + 1} of ${item.images.length}` : ''}`
+    });
+  });
+  return slides;
+}
+
+function renderCardMedia(item) {
+  const media = getItemMedia(item);
+  if (!media.length) return '';
+
+  const lead = media[0];
+  const hasVideo = media.some((m) => m.type === 'video');
+  const photoCount = media.filter((m) => m.type === 'image').length;
+
+  let badgeText = '';
+  if (hasVideo && photoCount > 0) {
+    badgeText = `Video + ${photoCount} ${photoCount === 1 ? 'photo' : 'photos'}`;
+  } else if (hasVideo) {
+    badgeText = 'Video Tour';
+  } else {
+    badgeText = `${photoCount} ${photoCount === 1 ? 'photo' : 'photos'}`;
+  }
+
+  const thumbsHtml = media.length > 1 ? `
+    <div class="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+      ${media.map((m, idx) => `
+        <button type="button" data-open-gallery="${escapeHtml(item.id)}" data-gallery-idx="${idx}"
+          class="media-thumb-btn" aria-label="View ${m.type === 'video' ? 'video' : 'photo ' + (idx + 1)}">
+          <img src="${escapeHtml(m.thumb)}" alt="" loading="lazy" />
+          ${m.type === 'video' ? `
+            <span class="absolute inset-0 flex items-center justify-center bg-black/45">
+              <i data-lucide="play" class="w-3.5 h-3.5 text-white fill-white"></i>
+            </span>
+          ` : ''}
+        </button>
+      `).join('')}
+    </div>
+  ` : '';
+
+  return `
+    <div class="mb-3">
+      <div role="button" tabindex="0" data-open-gallery="${escapeHtml(item.id)}" data-gallery-idx="0"
+        class="media-hero group" aria-label="Open photo and video gallery for ${escapeHtml(item.title)}">
+        <img src="${escapeHtml(lead.thumb)}" alt="${escapeHtml(item.title)}" loading="lazy" />
+        <div class="media-hero-gradient"></div>
+        ${lead.type === 'video' ? `
+          <div class="absolute inset-0 flex items-center justify-center">
+            <span class="w-12 h-12 rounded-full bg-black/65 group-hover:bg-emerald-500 border-2 border-white/85 flex items-center justify-center shadow-xl transition">
+              <i data-lucide="play" class="w-5 h-5 text-white fill-white ml-0.5"></i>
+            </span>
+          </div>
+        ` : ''}
+        <div class="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/70 backdrop-blur-sm border border-white/20 text-[11px] font-bold text-white">
+          <i data-lucide="${hasVideo ? 'clapperboard' : 'images'}" class="w-3.5 h-3.5 text-emerald-300"></i>
+          <span>${escapeHtml(badgeText)}</span>
+        </div>
+      </div>
+      ${thumbsHtml}
+    </div>
+  `;
+}
+
+let galleryState = { itemTitle: '', slides: [], index: 0 };
+
+function openMediaGallery(itemId, startIdx = 0) {
+  const item = SCHEDULE_ITEMS.find((x) => x.id === itemId);
+  if (!item) return;
+  const slides = getItemMedia(item);
+  if (!slides.length) return;
+  galleryState = {
+    itemTitle: item.title,
+    slides,
+    index: Math.max(0, Math.min(slides.length - 1, Number(startIdx) || 0))
+  };
+  document.getElementById('mediaGalleryModal').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+  renderGallerySlide();
+}
+
+function closeMediaGallery() {
+  const modal = document.getElementById('mediaGalleryModal');
+  modal.classList.add('hidden');
+  document.getElementById('gallerySlideContent').innerHTML = ''; // stops video audio immediately
+  document.body.style.overflow = '';
+}
+
+function stepGallery(delta) {
+  if (!galleryState.slides.length) return;
+  const next = galleryState.index + delta;
+  if (next < 0 || next >= galleryState.slides.length) return;
+  galleryState.index = next;
+  renderGallerySlide();
+}
+
+function renderGallerySlide() {
+  const { itemTitle, slides, index } = galleryState;
+  const slide = slides[index];
+  if (!slide) return;
+
+  document.getElementById('galleryTitle').textContent = itemTitle;
+  document.getElementById('galleryCounter').textContent = `${index + 1} / ${slides.length} · Swipe or tap arrows`;
+  document.getElementById('galleryCaption').textContent = slide.caption || itemTitle;
+
+  const extLink = document.getElementById('galleryExternalLink');
+  if (slide.type === 'video' && slide.url) {
+    extLink.href = slide.url;
+    extLink.classList.remove('hidden');
+  } else {
+    extLink.classList.add('hidden');
+  }
+
+  const contentEl = document.getElementById('gallerySlideContent');
+  if (slide.type === 'video') {
+    contentEl.innerHTML = `
+      <div class="w-full aspect-video rounded-2xl overflow-hidden bg-black border border-white/15 shadow-2xl">
+        <iframe
+          src="https://www.youtube.com/embed/${encodeURIComponent(slide.videoId)}?rel=0&playsinline=1"
+          title="${escapeHtml(slide.caption)}"
+          class="w-full h-full border-0"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+          allowfullscreen
+        ></iframe>
+      </div>
+    `;
+  } else {
+    contentEl.innerHTML = `
+      <img src="${escapeHtml(slide.url)}" alt="${escapeHtml(slide.caption)}"
+        class="max-h-[68vh] max-w-full w-auto rounded-2xl object-contain shadow-2xl border border-white/10" />
+    `;
+  }
+
+  document.getElementById('galleryPrevBtn').classList.toggle('hidden', index === 0);
+  document.getElementById('galleryNextBtn').classList.toggle('hidden', index === slides.length - 1);
+
+  const strip = document.getElementById('galleryThumbStrip');
+  if (slides.length > 1) {
+    strip.innerHTML = slides.map((s, i) => `
+      <button type="button" data-gallery-jump="${i}"
+        class="relative w-14 h-10 rounded-lg overflow-hidden shrink-0 border-2 transition ${i === index ? 'border-emerald-400 scale-105' : 'border-white/20 opacity-60 hover:opacity-100'}">
+        <img src="${escapeHtml(s.thumb)}" alt="" class="w-full h-full object-cover" />
+        ${s.type === 'video' ? `<span class="absolute inset-0 flex items-center justify-center bg-black/45"><i data-lucide="play" class="w-3.5 h-3.5 text-white fill-white"></i></span>` : ''}
+      </button>
+    `).join('');
+  } else {
+    strip.innerHTML = '';
+  }
+  if (window.lucide) window.lucide.createIcons();
+}
+
+// ============================================================================
+// MAIN RENDERING
+// ============================================================================
+
+function renderHeader() {
+  applyRoleVisibility();
+
+  if (!isPriceHidden()) {
+    const { total } = getTotals();
+    const rem = BUDGET_CAP - total;
+    const pct = Math.min(100, Math.round((total / BUDGET_CAP) * 100));
+
+    document.getElementById('headerTotalText').textContent = fmt(total);
+    const pill = document.getElementById('headerCushionPill');
+    const bar = document.getElementById('budgetBar');
+
+    if (rem < 0) {
+      pill.textContent = `${fmt(Math.abs(rem))} over`;
+      pill.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-500/25 text-rose-300';
+      bar.className = 'h-full rounded-full bg-rose-500 transition-all duration-300';
+    } else {
+      pill.textContent = `${fmt(rem)} left`;
+      pill.className = 'text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300';
+      bar.className = 'h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-all duration-300';
+    }
+    bar.style.width = `${pct}%`;
+  }
 
   const allTodos = getAllTodos();
   const doneCount = allTodos.filter(t => t.done).length;
@@ -181,9 +501,9 @@ function renderHeader() {
     const hasWine = dayItems.some(it => it.isWine);
     return `
       <button type="button" data-day-idx="${idx}"
-        class="day-pill shrink-0 flex flex-col items-center justify-center min-w-[50px] py-1.5 px-2 rounded-xl border transition ${active ? 'bg-emerald-500 text-[#071a13] border-emerald-400 shadow-lg shadow-emerald-500/20 font-extrabold' : 'bg-white/[0.03] text-zinc-400 border-transparent hover:bg-white/[0.07] hover:text-zinc-200 font-medium'}">
-        <span class="text-[10px] uppercase tracking-wider ${active ? 'opacity-80' : 'opacity-70'}">${d.pillDay}</span>
-        <span class="text-sm leading-tight font-bold">${d.pillDate}</span>
+        class="day-pill shrink-0 flex flex-col items-center justify-center min-w-[52px] py-1.5 px-2 rounded-xl border transition ${active ? 'bg-emerald-500 text-[#071a13] border-emerald-400 shadow-lg shadow-emerald-500/20 font-extrabold' : 'bg-white/[0.03] text-zinc-400 border-transparent hover:bg-white/[0.07] hover:text-zinc-200 font-medium'}">
+        <span class="text-[10px] uppercase tracking-wider ${active ? 'opacity-90' : 'opacity-75'}">${escapeHtml(d.pillDay)}</span>
+        <span class="text-sm leading-tight font-bold">${escapeHtml(d.pillDate)}</span>
         <span class="flex items-center gap-1 mt-0.5 h-1.5">
           ${hasStar ? `<span class="w-1.5 h-1.5 rounded-full ${active ? 'bg-[#071a13]' : 'bg-amber-400'}"></span>` : ''}
           ${hasWine ? `<span class="w-1.5 h-1.5 rounded-full ${active ? 'bg-[#071a13]/70' : 'bg-rose-400'}"></span>` : ''}
@@ -249,24 +569,28 @@ function renderTravelBanner(travel) {
 
 function renderDay() {
   const day = DAYS[state.dayIdx];
+  if (!day) return;
   const items = SCHEDULE_ITEMS.filter(it => it.dayId === day.id);
   const dayTotal = items.reduce((s, it) => s + getItemCost(it), 0);
   const hasWine = items.some(it => it.isWine);
+  const hidePrice = isPriceHidden();
 
   document.getElementById('dayOverview').innerHTML = `
     <div class="glass-card rounded-2xl p-4 space-y-2.5">
       <div class="flex items-start justify-between gap-3">
         <div>
           <span class="text-[11px] font-bold uppercase tracking-widest text-emerald-400">${escapeHtml(day.city)}</span>
-          <h2 class="text-lg font-extrabold text-white leading-snug mt-0.5">${day.pillDay}, Dec ${day.pillDate} — ${escapeHtml(day.title)}</h2>
+          <h2 class="text-lg font-extrabold text-white leading-snug mt-0.5">${escapeHtml(day.pillDay)}, Dec ${escapeHtml(day.pillDate)} — ${escapeHtml(day.title)}</h2>
         </div>
-        <div class="text-right shrink-0 bg-white/5 border border-white/10 rounded-xl px-2.5 py-1.5">
-          <span class="block text-[9px] uppercase tracking-wider text-zinc-400 font-semibold">Day Est</span>
-          <span class="text-sm font-extrabold ${dayTotal === 0 ? 'text-emerald-400' : 'text-white'}">${dayTotal === 0 ? 'Free' : fmt(dayTotal)}</span>
-        </div>
+        ${hidePrice ? '' : `
+          <div class="text-right shrink-0 bg-white/5 border border-white/10 rounded-xl px-2.5 py-1.5">
+            <span class="block text-[9px] uppercase tracking-wider text-zinc-400 font-semibold">Day Est</span>
+            <span class="text-sm font-extrabold ${dayTotal === 0 ? 'text-emerald-400' : 'text-white'}">${dayTotal === 0 ? 'Free' : fmt(dayTotal)}</span>
+          </div>
+        `}
       </div>
       <div class="flex flex-wrap gap-1.5">
-        ${day.anchors.map(a => `<span class="text-[11px] px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/[0.07] text-zinc-300 font-medium">${escapeHtml(a)}</span>`).join('')}
+        ${(day.anchors || []).map(a => `<span class="text-[11px] px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/[0.07] text-zinc-300 font-medium">${escapeHtml(a)}</span>`).join('')}
       </div>
     </div>
   `;
@@ -297,6 +621,8 @@ function renderDay() {
   container.innerHTML = items.map(item => {
     const timeStr = state.times[item.id] || item.time;
     const cost = getItemCost(item);
+    const mediaHtml = renderCardMedia(item);
+    const hasEmbedVideo = Boolean(getYouTubeId(item.videoUrl));
 
     const passDealHtml = item.passDeal ? `
       <a href="${escapeHtml(item.passDeal.url)}" target="_blank" rel="noopener noreferrer"
@@ -316,10 +642,10 @@ function renderDay() {
           return `
             <label class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border text-xs cursor-pointer transition ${on ? 'bg-emerald-500/10 border-emerald-400/25 text-zinc-100 font-medium' : 'bg-white/[0.02] border-white/[0.06] text-zinc-400'}">
               <span class="flex items-center gap-2 min-w-0">
-                <input type="checkbox" data-item-id="${item.id}" data-addon-id="${a.id}" class="addon-toggle w-4 h-4 rounded accent-emerald-400 shrink-0" ${on ? 'checked' : ''} />
+                <input type="checkbox" data-item-id="${escapeHtml(item.id)}" data-addon-id="${escapeHtml(a.id)}" class="addon-toggle w-4 h-4 rounded accent-emerald-400 shrink-0" ${on ? 'checked' : ''} />
                 <span class="truncate">${escapeHtml(a.label)}</span>
               </span>
-              <span class="shrink-0 font-bold ${on ? 'text-emerald-300' : 'text-zinc-500'}">+${fmt(a.cost)}</span>
+              ${hidePrice ? '' : `<span class="shrink-0 font-bold ${on ? 'text-emerald-300' : 'text-zinc-500'}">+${fmt(a.cost)}</span>`}
             </label>
           `;
         }).join('')}
@@ -329,10 +655,19 @@ function renderDay() {
     const hasActionLinks = item.url || item.videoUrl || item.phone;
     const linksHtml = hasActionLinks ? `
       <div class="mt-3 pt-2.5 border-t border-white/[0.06] flex flex-wrap items-center gap-2 text-xs">
-        ${item.videoUrl ? `<a href="${escapeHtml(item.videoUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/25 font-semibold text-rose-200 transition">
-          <i data-lucide="play-circle" class="w-3.5 h-3.5 text-rose-400"></i>
-          <span>${escapeHtml(item.videoLabel || 'Watch Video')}</span>
-        </a>` : ''}
+        ${item.videoUrl ? (hasEmbedVideo ? `
+          <button type="button" data-open-gallery="${escapeHtml(item.id)}" data-gallery-idx="0"
+            class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/25 font-semibold text-rose-200 transition">
+            <i data-lucide="play-circle" class="w-3.5 h-3.5 text-rose-400"></i>
+            <span>${escapeHtml(item.videoLabel || 'Watch Video')}</span>
+          </button>
+        ` : `
+          <a href="${escapeHtml(item.videoUrl)}" target="_blank" rel="noopener noreferrer"
+            class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/25 font-semibold text-rose-200 transition">
+            <i data-lucide="play-circle" class="w-3.5 h-3.5 text-rose-400"></i>
+            <span>${escapeHtml(item.videoLabel || 'Watch Video')}</span>
+          </a>
+        `) : ''}
         ${item.url ? `<a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 font-semibold text-emerald-300 transition">
           <i data-lucide="globe" class="w-3.5 h-3.5"></i>
           <span>${escapeHtml(item.urlLabel || 'About Place')}</span>
@@ -346,16 +681,17 @@ function renderDay() {
 
     return `
       <div class="relative pl-8">
-        <span class="absolute left-[5px] top-5 w-3.5 h-3.5 rounded-full border-2 border-[#090d0c] ${item.anthonyPick ? 'bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.6)]' : 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.45)]'}"></span>
+        <span class="timeline-dot absolute left-[5px] top-5 w-3.5 h-3.5 rounded-full border-2 border-[#090d0c] ${item.anthonyPick ? 'bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.6)]' : 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.45)]'}"></span>
 
         <article class="glass-card rounded-2xl p-4 transition ${isStopIncluded(item.id) ? '' : 'opacity-45'}">
           ${renderTravelBanner(item.travel)}
+          ${mediaHtml}
 
           <!-- Top Meta Row -->
           <div class="flex items-center justify-between gap-2 flex-wrap">
             <div class="flex items-center gap-1.5 flex-wrap">
               <label title="Include in day plan &amp; map" class="inline-flex items-center cursor-pointer mr-0.5">
-                <input type="checkbox" data-stop-toggle="${item.id}" class="stop-toggle w-4 h-4 rounded accent-emerald-400 cursor-pointer" ${isStopIncluded(item.id) ? 'checked' : ''} />
+                <input type="checkbox" data-stop-toggle="${escapeHtml(item.id)}" class="stop-toggle w-4 h-4 rounded accent-emerald-400 cursor-pointer" ${isStopIncluded(item.id) ? 'checked' : ''} />
               </label>
               ${item.fixedTime ? `
                 <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] text-zinc-200 text-xs font-bold">
@@ -363,7 +699,7 @@ function renderDay() {
                   <span>${escapeHtml(timeStr)}</span>
                 </span>
               ` : `
-                <button type="button" data-time-item="${item.id}" class="open-time-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/25 text-emerald-300 text-xs font-bold transition">
+                <button type="button" data-time-item="${escapeHtml(item.id)}" class="open-time-btn inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/25 text-emerald-300 text-xs font-bold transition">
                   <i data-lucide="clock" class="w-3 h-3"></i>
                   <span>${escapeHtml(timeStr)}</span>
                 </button>
@@ -373,17 +709,19 @@ function renderDay() {
               ${item.isWine ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/15 text-rose-300">🍷 Wine</span>` : ''}
             </div>
 
-            <span class="text-sm font-extrabold ${cost === 0 ? 'text-emerald-400' : 'text-white'}">
-              ${cost === 0 ? 'Free' : fmt(cost)}
-            </span>
+            ${hidePrice ? '' : `
+              <span class="text-sm font-extrabold ${cost === 0 ? 'text-emerald-400' : 'text-white'}">
+                ${cost === 0 ? 'Free' : fmt(cost)}
+              </span>
+            `}
           </div>
 
           <!-- Title & Notes -->
           <div class="mt-2.5 flex items-start justify-between gap-2">
             <h3 class="text-sm sm:text-base font-bold text-white leading-snug">${escapeHtml(item.title)}</h3>
-            <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${getTagStyle(item.tag)}">${escapeHtml(item.tag)}</span>
+            <span class="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${getTagStyle(item.tag || '')}">${escapeHtml(item.tag || '')}</span>
           </div>
-          <p class="text-xs text-zinc-400 mt-1 leading-relaxed">${escapeHtml(item.notes)}</p>
+          <p class="text-xs text-zinc-400 mt-1.5 leading-relaxed">${escapeHtml(item.notes)}</p>
 
           ${passDealHtml}
           ${addonsHtml}
@@ -392,7 +730,6 @@ function renderDay() {
       </div>
     `;
   }).join('');
-
 
   const nearbyEl = document.getElementById('nearbyContainer');
   const nearbyList = NEARBY_DEALS[day.id] || [];
@@ -413,7 +750,7 @@ function renderDay() {
                 <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-400/20 text-amber-300">${nearbyList.length}</span>
                 ${checkedCount > 0 ? `<span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-violet-400/20 text-violet-300">${checkedCount} on map</span>` : ''}
               </div>
-              <p class="text-[11px] text-zinc-400 truncate">Check any bonus stop to add it to today\'s map</p>
+              <p class="text-[11px] text-zinc-400 truncate">Check any bonus stop to add it to today's map</p>
             </div>
           </div>
           <i data-lucide="${isOpen ? 'chevron-up' : 'chevron-down'}" class="w-4 h-4 text-zinc-400 shrink-0"></i>
@@ -498,7 +835,7 @@ function renderTodoSheet() {
         ${(t.url || t.phone) ? `
           <div class="pl-7 mt-2 flex items-center gap-3 text-xs">
             ${t.url ? `<a href="${escapeHtml(t.url)}" target="_blank" rel="noopener noreferrer" class="font-semibold text-emerald-400 hover:underline">Open Link →</a>` : ''}
-            ${t.phone ? `<a href="tel:${escapeHtml(t.phone.replace(/[^0-9+]/g,''))}" class="font-semibold text-rose-300 hover:underline">Call ${escapeHtml(t.phone)}</a>` : ''}
+            ${t.phone ? `<a href="tel:${escapeHtml(t.phone.replace(/[^0-9+]/g, ''))}" class="font-semibold text-rose-300 hover:underline">Call ${escapeHtml(t.phone)}</a>` : ''}
           </div>
         ` : ''}
       </div>
@@ -507,6 +844,7 @@ function renderTodoSheet() {
 }
 
 function renderBudgetSheet() {
+  if (isPriceHidden()) return;
   const { stops, ess, total } = getTotals();
   const rem = BUDGET_CAP - total;
   const byDayHtml = DAYS.map(d => {
@@ -514,7 +852,7 @@ function renderBudgetSheet() {
     const daySum = items.reduce((s, it) => s + getItemCost(it), 0);
     return `
       <div class="flex items-center justify-between py-1.5 border-b border-white/5 text-xs">
-        <span class="text-zinc-300">${d.pillDay}, Dec ${d.pillDate} — ${escapeHtml(d.title)}</span>
+        <span class="text-zinc-300">${escapeHtml(d.pillDay)}, Dec ${escapeHtml(d.pillDate)} — ${escapeHtml(d.title)}</span>
         <span class="font-bold ${daySum === 0 ? 'text-emerald-400' : 'text-white'} shrink-0 ml-2">${daySum === 0 ? 'Free' : fmt(daySum)}</span>
       </div>
     `;
@@ -552,12 +890,12 @@ function renderBudgetSheet() {
       <form id="addExpenseForm" class="p-3 rounded-2xl bg-white/[0.03] border border-white/10 space-y-2">
         <div class="grid grid-cols-3 gap-2">
           <input id="expItem" type="text" required placeholder="Merchant / item"
-            class="col-span-2 bg-[#0b100f] border border-white/10 rounded-xl px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-400/50" />
+            class="sheet-input col-span-2 bg-[#0b100f] border border-white/10 rounded-xl px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-400/50" />
           <input id="expAmount" type="number" step="0.01" min="0.01" required placeholder="$0.00"
-            class="bg-[#0b100f] border border-white/10 rounded-xl px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-400/50" />
+            class="sheet-input bg-[#0b100f] border border-white/10 rounded-xl px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-400/50" />
         </div>
         <div class="grid grid-cols-3 gap-2">
-          <select id="expCategory" class="bg-[#0b100f] border border-white/10 rounded-xl px-2 py-1.5 text-[11px] text-zinc-200 focus:outline-none">
+          <select id="expCategory" class="sheet-input bg-[#0b100f] border border-white/10 rounded-xl px-2 py-1.5 text-[11px] text-zinc-200 focus:outline-none">
             <option value="Dining">Dining</option>
             <option value="Winery">Winery</option>
             <option value="Activities">Activities</option>
@@ -566,9 +904,9 @@ function renderBudgetSheet() {
             <option value="Shopping">Shopping</option>
             <option value="Other">Other</option>
           </select>
-          <select id="expPaidBy" class="bg-[#0b100f] border border-white/10 rounded-xl px-2 py-1.5 text-[11px] text-zinc-200 focus:outline-none">
-            <option value="Michael" ${(window.VacationSheets?.ctx?.userName || '').toLowerCase().includes('anthony') ? '' : 'selected'}>Michael</option>
-            <option value="Anthony" ${(window.VacationSheets?.ctx?.userName || '').toLowerCase().includes('anthony') ? 'selected' : ''}>Anthony</option>
+          <select id="expPaidBy" class="sheet-input bg-[#0b100f] border border-white/10 rounded-xl px-2 py-1.5 text-[11px] text-zinc-200 focus:outline-none">
+            <option value="Michael" selected>Michael</option>
+            <option value="Anthony">Anthony</option>
             <option value="Split">Split 50/50</option>
           </select>
           <button id="expSubmitBtn" type="submit"
@@ -597,14 +935,15 @@ function renderBudgetSheet() {
 }
 
 function buildShareText() {
-  const { stops, ess, total } = getTotals();
-  const rem = BUDGET_CAP - total;
-  const lines = [
-    'VIRGINIA HOLIDAY ITINERARY (Dec 15–23, 2026)',
-    `Budget: ${fmt(total)} / ${fmt(BUDGET_CAP)} (${rem >= 0 ? fmt(rem) + ' cushion' : fmt(Math.abs(rem)) + ' over'})`,
-    `(Stops: ${fmt(stops)} + Groceries/Gas: ${fmt(ess)})`,
-    ''
-  ];
+  const hidePrice = isPriceHidden();
+  const lines = ['VIRGINIA HOLIDAY ITINERARY (Dec 15–23, 2026)'];
+  if (!hidePrice) {
+    const { stops, ess, total } = getTotals();
+    const rem = BUDGET_CAP - total;
+    lines.push(`Budget: ${fmt(total)} / ${fmt(BUDGET_CAP)} (${rem >= 0 ? fmt(rem) + ' cushion' : fmt(Math.abs(rem)) + ' over'})`);
+    lines.push(`(Stops: ${fmt(stops)} + Groceries/Gas: ${fmt(ess)})`);
+  }
+  lines.push('');
   DAYS.forEach(d => {
     const items = SCHEDULE_ITEMS.filter(it => it.dayId === d.id);
     lines.push(`${d.pillDay}, Dec ${d.pillDate} — ${d.title}:`);
@@ -612,8 +951,9 @@ function buildShareText() {
       if (!isStopIncluded(it.id)) return;
       const cost = getItemCost(it);
       const star = it.anthonyPick ? '★ ' : '';
+      const costSuffix = hidePrice ? '' : ` (${cost === 0 ? 'Free' : fmt(cost)})`;
       const modeTxt = it.travel ? ` [${it.travel.mode === 'walk' ? 'Walk ' + it.travel.eta : it.travel.mode === 'onsite' ? 'On-site' : 'Drive ' + it.travel.eta}]` : '';
-      lines.push(`  • ${state.times[it.id] || it.time} — ${star}${it.title} (${cost === 0 ? 'Free' : fmt(cost)})${modeTxt}`);
+      lines.push(`  • ${state.times[it.id] || it.time} — ${star}${it.title}${costSuffix}${modeTxt}`);
     });
     (NEARBY_DEALS[d.id] || []).forEach(nd => {
       if (state.selectedNearby && state.selectedNearby[nd.id]) {
@@ -687,6 +1027,7 @@ function setWheel(el, vals, v, key) {
 function openTimeSheet(itemId) {
   activeTimeItemId = itemId;
   const item = SCHEDULE_ITEMS.find(x => x.id === itemId);
+  if (!item) return;
   document.getElementById('timeSheetTitle').textContent = item.title;
   const p = parseTime(state.times[itemId] || item.time);
   const wH = document.getElementById('wheelHour');
@@ -704,13 +1045,15 @@ function openTimeSheet(itemId) {
   });
 }
 
-// Touch Swipe Between Days
+// Touch Swipe Between Days (disabled when gallery modal is open)
 let sx = 0, sy = 0;
 const swipeArea = document.getElementById('swipeArea');
 swipeArea.addEventListener('touchstart', e => {
+  if (!document.getElementById('mediaGalleryModal').classList.contains('hidden')) return;
   if (e.touches.length === 1) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }
 }, { passive: true });
 swipeArea.addEventListener('touchend', e => {
+  if (!document.getElementById('mediaGalleryModal').classList.contains('hidden')) return;
   if (!e.changedTouches || e.changedTouches.length !== 1) return;
   const dx = e.changedTouches[0].clientX - sx;
   const dy = e.changedTouches[0].clientY - sy;
@@ -720,7 +1063,44 @@ swipeArea.addEventListener('touchend', e => {
   }
 }, { passive: true });
 
+// Touch Swipe Inside Media Gallery Lightbox
+let gsx = 0, gsy = 0;
+const galleryStage = document.getElementById('galleryStage');
+galleryStage.addEventListener('touchstart', e => {
+  if (e.touches.length === 1) { gsx = e.touches[0].clientX; gsy = e.touches[0].clientY; }
+}, { passive: true });
+galleryStage.addEventListener('touchend', e => {
+  if (!e.changedTouches || e.changedTouches.length !== 1) return;
+  const dx = e.changedTouches[0].clientX - gsx;
+  const dy = e.changedTouches[0].clientY - gsy;
+  if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+    if (dx < 0) stepGallery(1);
+    else stepGallery(-1);
+  }
+}, { passive: true });
+
 // Event Wiring
+document.getElementById('themeToggleBtn').addEventListener('click', () => {
+  applyTheme(currentTheme === 'light' ? 'dark' : 'light', true);
+  renderDay();
+});
+
+document.getElementById('closeGalleryBtn').addEventListener('click', closeMediaGallery);
+document.getElementById('galleryPrevBtn').addEventListener('click', () => stepGallery(-1));
+document.getElementById('galleryNextBtn').addEventListener('click', () => stepGallery(1));
+document.getElementById('galleryThumbStrip').addEventListener('click', e => {
+  const btn = e.target.closest('[data-gallery-jump]');
+  if (!btn) return;
+  galleryState.index = Number(btn.getAttribute('data-gallery-jump')) || 0;
+  renderGallerySlide();
+});
+document.addEventListener('keydown', e => {
+  if (document.getElementById('mediaGalleryModal').classList.contains('hidden')) return;
+  if (e.key === 'Escape') closeMediaGallery();
+  else if (e.key === 'ArrowLeft') stepGallery(-1);
+  else if (e.key === 'ArrowRight') stepGallery(1);
+});
+
 document.getElementById('dayStrip').addEventListener('click', e => {
   const btn = e.target.closest('.day-pill');
   if (btn) goToDay(Number(btn.getAttribute('data-day-idx')));
@@ -747,6 +1127,11 @@ document.getElementById('nearbyContainer').addEventListener('click', e => {
 });
 
 document.getElementById('timelineContainer').addEventListener('click', e => {
+  const galBtn = e.target.closest('[data-open-gallery]');
+  if (galBtn) {
+    openMediaGallery(galBtn.getAttribute('data-open-gallery'), Number(galBtn.getAttribute('data-gallery-idx') || 0));
+    return;
+  }
   const btn = e.target.closest('.open-time-btn');
   if (btn) openTimeSheet(btn.getAttribute('data-time-item'));
 });
@@ -880,7 +1265,7 @@ if (addTodoForm) {
 }
 
 document.getElementById('budgetBreakdown').addEventListener('submit', async (e) => {
-  if (e.target.id !== 'addExpenseForm') return;
+  if (e.target.id !== 'addExpenseForm' || isPriceHidden()) return;
   e.preventDefault();
   const item = document.getElementById('expItem').value.trim();
   const amount = parseFloat(document.getElementById('expAmount').value) || 0;
@@ -911,7 +1296,11 @@ document.getElementById('budgetBreakdown').addEventListener('submit', async (e) 
 });
 
 const budgetSheet = document.getElementById('budgetSheet');
-const openBudget = () => { renderBudgetSheet(); budgetSheet.classList.remove('hidden'); };
+const openBudget = () => {
+  if (isPriceHidden()) return;
+  renderBudgetSheet();
+  budgetSheet.classList.remove('hidden');
+};
 document.getElementById('openBudgetBtn').addEventListener('click', openBudget);
 document.getElementById('dockBudgetBtn').addEventListener('click', openBudget);
 document.getElementById('closeBudgetBtn').addEventListener('click', () => budgetSheet.classList.add('hidden'));
@@ -964,5 +1353,6 @@ function showToast(msg) {
   t._timer = setTimeout(() => t.classList.add('hidden'), 2200);
 }
 
+initSavedTheme();
 renderAll();
 if (window.lucide) window.lucide.createIcons();

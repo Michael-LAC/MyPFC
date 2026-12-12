@@ -1,6 +1,4 @@
 // Interactive Leaflet Day Route Map (ArcGIS Dark Gray & Street Tiles)
-
-// Interactive Embedded Leaflet Map (ArcGIS keyless tiles)
 let leafletMap = null;
 let mapTileGroup = null;
 let mapMarkerGroup = null;
@@ -48,6 +46,27 @@ function makePinIcon(label, cls) {
   });
 }
 
+function resolveStopCoords(item) {
+  if (typeof item.lat === 'number' && typeof item.lng === 'number') {
+    return [item.lat, item.lng];
+  }
+  const cKey = ITEM_COORD_KEY[item.id];
+  if (cKey && COORDS[cKey]) return [...COORDS[cKey]];
+  return null;
+}
+
+function resolveNearbyCoords(nd) {
+  if (typeof nd.lat === 'number' && typeof nd.lng === 'number') {
+    return [nd.lat, nd.lng];
+  }
+  if (nd.coordKey && COORDS[nd.coordKey]) return [...COORDS[nd.coordKey]];
+  return null;
+}
+
+function isRichmondCoord(lat, lng) {
+  return lat > 37.45 && lng < -77.15;
+}
+
 function renderDayMap(day, items, nearbyList) {
   const map = ensureLeafletMap();
   if (!map || !mapMarkerGroup) return;
@@ -79,26 +98,34 @@ function renderDayMap(day, items, nearbyList) {
 
   const activeStops = [];
   const seenCoords = new Set();
+  const hidePrice = typeof isPriceHidden === 'function' && isPriceHidden();
+  const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+  const titleColor = isLight ? '#0f172a' : '#ffffff';
+  const subColor = isLight ? '#047857' : '#34d399';
+  const linkColor = isLight ? '#0369a1' : '#7dd3fc';
+  const noteColor = isLight ? '#475569' : '#a1a1aa';
 
   // 1. Main included itinerary stops
   let seq = 0;
   items.forEach(item => {
     if (!isStopIncluded(item.id)) return;
-    const cKey = ITEM_COORD_KEY[item.id];
-    if (!cKey || !COORDS[cKey]) return;
-    if (isTravelDay && state.focusRichmond && !RICHMOND_KEYS.has(cKey)) return;
+    const coords = resolveStopCoords(item);
+    if (!coords) return;
+    let [lat, lng] = coords;
+    if (isTravelDay && state.focusRichmond && !isRichmondCoord(lat, lng)) return;
     seq += 1;
-    let [lat, lng] = COORDS[cKey];
+
     const sig = `${lat.toFixed(4)},${lng.toFixed(4)}`;
     if (seenCoords.has(sig)) { lat += 0.00045; lng += 0.00045; }
     seenCoords.add(sig);
 
     const dirUrl = item.travel ? mapsDirUrl(item.travel.origin, item.travel.dest, item.travel.mode) : '';
+    const costPart = hidePrice ? '' : ` · ${getItemCost(item) === 0 ? 'Free' : fmt(getItemCost(item))}`;
     const popupHtml = `
-      <div style="min-width:160px">
-        <div style="font-weight:800;color:#fff;margin-bottom:2px">${seq}. ${escapeHtml(item.title)}</div>
-        <div style="color:#34d399;font-size:11px;font-weight:600;margin-bottom:4px">${escapeHtml(state.times[item.id] || item.time)} · ${getItemCost(item) === 0 ? 'Free' : fmt(getItemCost(item))}</div>
-        ${dirUrl ? `<a href="${escapeHtml(dirUrl)}" target="_blank" rel="noopener noreferrer" style="color:#7dd3fc;font-weight:700;text-decoration:none">Open in Google Maps →</a>` : ''}
+      <div style="min-width:165px">
+        <div style="font-weight:800;color:${titleColor};margin-bottom:2px">${seq}. ${escapeHtml(item.title)}</div>
+        <div style="color:${subColor};font-size:12px;font-weight:600;margin-bottom:4px">${escapeHtml(state.times[item.id] || item.time)}${costPart}</div>
+        ${dirUrl ? `<a href="${escapeHtml(dirUrl)}" target="_blank" rel="noopener noreferrer" style="color:${linkColor};font-weight:700;text-decoration:none">Open in Google Maps →</a>` : ''}
       </div>
     `;
     const marker = L.marker([lat, lng], {
@@ -111,24 +138,25 @@ function renderDayMap(day, items, nearbyList) {
   // 2. Checked optional/nearby items (+ optional ghost preview)
   let addedOptCount = 0;
   nearbyList.forEach(nd => {
-    const cKey = nd.coordKey;
-    if (!cKey || !COORDS[cKey]) return;
-    if (isTravelDay && state.focusRichmond && !RICHMOND_KEYS.has(cKey)) return;
+    const coords = resolveNearbyCoords(nd);
+    if (!coords) return;
+    let [lat, lng] = coords;
+    if (isTravelDay && state.focusRichmond && !isRichmondCoord(lat, lng)) return;
     const checked = Boolean(state.selectedNearby && state.selectedNearby[nd.id]);
     if (!checked && !state.previewNearby) return;
 
-    let [lat, lng] = COORDS[cKey];
     const sig = `${lat.toFixed(4)},${lng.toFixed(4)}`;
     if (seenCoords.has(sig)) { lat -= 0.0005; lng += 0.00055; }
     seenCoords.add(sig);
 
     const dirUrl = mapsDirUrl(nd.origin, nd.dest, nd.mode);
+    const dealColor = checked ? (isLight ? '#6d28d9' : '#c4b5fd') : (isLight ? '#b45309' : '#fde68a');
     const popupHtml = `
-      <div style="min-width:165px">
-        <div style="font-weight:800;color:#fff;margin-bottom:2px">${escapeHtml(nd.name)}</div>
-        <div style="color:${checked ? '#c4b5fd' : '#fde68a'};font-size:11px;font-weight:600;margin-bottom:4px">${escapeHtml(nd.deal)}</div>
-        <div style="font-size:10px;color:#a1a1aa;margin-bottom:5px">${nd.mode === 'walk' ? 'Walk' : 'Drive'} ${escapeHtml(nd.eta)} from ${escapeHtml(nd.from)}</div>
-        <a href="${escapeHtml(dirUrl)}" target="_blank" rel="noopener noreferrer" style="color:#7dd3fc;font-weight:700;text-decoration:none">Directions →</a>
+      <div style="min-width:170px">
+        <div style="font-weight:800;color:${titleColor};margin-bottom:2px">${escapeHtml(nd.name)}</div>
+        <div style="color:${dealColor};font-size:12px;font-weight:600;margin-bottom:4px">${escapeHtml(nd.deal)}</div>
+        <div style="font-size:11px;color:${noteColor};margin-bottom:5px">${nd.mode === 'walk' ? 'Walk' : 'Drive'} ${escapeHtml(nd.eta)} from ${escapeHtml(nd.from)}</div>
+        <a href="${escapeHtml(dirUrl)}" target="_blank" rel="noopener noreferrer" style="color:${linkColor};font-weight:700;text-decoration:none">Directions →</a>
       </div>
     `;
     const marker = L.marker([lat, lng], {
@@ -147,15 +175,15 @@ function renderDayMap(day, items, nearbyList) {
   // Draw subtle dashed route line connecting active stops
   if (activeStops.length >= 2) {
     L.polyline(activeStops, {
-      color: '#34d399',
+      color: isLight ? '#059669' : '#34d399',
       weight: 2.5,
-      opacity: 0.72,
+      opacity: 0.78,
       dashArray: '6, 6'
     }).addTo(mapMarkerGroup);
   }
 
   const sub = document.getElementById('mapSubtitle');
-  const regionNote = (isTravelDay && state.focusRichmond) ? 'Richmond stops' : 'Today\'s route';
+  const regionNote = (isTravelDay && state.focusRichmond) ? 'Richmond stops' : "Today's route";
   sub.textContent = `${regionNote}: ${seq} planned${addedOptCount > 0 ? ' + ' + addedOptCount + ' optional' : ''}`;
 
   setTimeout(() => {

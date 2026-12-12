@@ -1,4 +1,4 @@
-// Shared Google Sheets Live Sync for Virginia Holiday Trip
+// Shared Google Sheets Live Sync for Virginia Holiday Trip (100% Sheet-Driven Content + Shared State)
 (function () {
   const API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
 
@@ -6,6 +6,7 @@
     accessToken: null,
     userEmail: '',
     userName: '',
+    userRole: 'owner',
     spreadsheetId: '',
     connected: false,
     syncing: false,
@@ -34,6 +35,18 @@
     const cleaned = String(v ?? '').replace(/[$,\s]/g, '');
     const n = parseFloat(cleaned);
     return Number.isFinite(n) ? n : 0;
+  }
+
+  function parseOptionalCoord(v) {
+    if (v === null || v === undefined || String(v).trim() === '') return null;
+    const n = parseFloat(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function parsePipeList(v) {
+    const s = String(v ?? '').trim();
+    if (!s) return [];
+    return s.split('|').map((x) => x.trim()).filter(Boolean);
   }
 
   function parseSheetDate(val) {
@@ -75,7 +88,15 @@
   }
 
   async function fetchAll() {
-    const ranges = ['Checklist!A2:G200', 'Expenses!A2:F500', 'Itinerary_State!A2:D20'];
+    const ranges = [
+      'Checklist!A2:G200',
+      'Expenses!A2:F500',
+      'Itinerary_State!A2:D20',
+      'Days!A2:F50',
+      'Essentials!A2:C50',
+      'Schedule_Items!A2:AA200',
+      'Nearby_Deals!A2:P200'
+    ];
     const qs = ranges.map((r) => 'ranges=' + encodeURIComponent(r)).join('&');
     const url = `${API_BASE}/${encodeURIComponent(ctx.spreadsheetId)}/values:batchGet?${qs}&valueRenderOption=UNFORMATTED_VALUE`;
     const data = await apiFetch(url);
@@ -126,9 +147,116 @@
       }
     }
 
+    const daysRows = (vr[3]?.values || [])
+      .map((r) => ({
+        id: parseSheetDate(r[0]),
+        pillDay: String(r[1] || '').trim(),
+        pillDate: String(r[2] || '').trim(),
+        city: String(r[3] || '').trim(),
+        title: String(r[4] || '').trim(),
+        anchors: parsePipeList(r[5])
+      }))
+      .filter((d) => d.id && d.title);
+
+    const essentialsRows = (vr[4]?.values || [])
+      .map((r) => ({
+        id: String(r[0] || '').trim(),
+        label: String(r[1] || '').trim(),
+        cost: parseNumber(r[2])
+      }))
+      .filter((e) => e.id && e.label);
+
+    const scheduleRows = (vr[5]?.values || [])
+      .map((r) => {
+        const id = String(r[0] || '').trim();
+        const dayId = parseSheetDate(r[1]);
+        const title = String(r[4] || '').trim();
+        if (!id || !dayId || !title) return null;
+
+        const travelMode = String(r[13] || '').trim();
+        const travelEta = String(r[14] || '').trim();
+        const travelFrom = String(r[15] || '').trim();
+        const travelOrigin = String(r[16] || '').trim();
+        const travelDest = String(r[17] || '').trim();
+        const travel = (travelMode && travelDest)
+          ? { mode: travelMode, eta: travelEta, from: travelFrom, origin: travelOrigin, dest: travelDest }
+          : null;
+
+        const passLabel = String(r[24] || '').trim();
+        const passUrl = String(r[25] || '').trim();
+        const passDeal = (passLabel && passUrl) ? { label: passLabel, url: passUrl } : null;
+
+        let addons = [];
+        try {
+          const parsedAddons = JSON.parse(String(r[26] || '[]'));
+          if (Array.isArray(parsedAddons)) addons = parsedAddons;
+        } catch (_) {}
+
+        return {
+          id,
+          dayId,
+          time: String(r[2] || '').trim(),
+          fixedTime: parseBool(r[3]),
+          title,
+          notes: String(r[5] || '').trim(),
+          baseCost: parseNumber(r[6]),
+          anthonyPick: parseBool(r[7]),
+          isWine: parseBool(r[8]),
+          optionalStop: parseBool(r[9]),
+          tag: String(r[10] || '').trim(),
+          lat: parseOptionalCoord(r[11]),
+          lng: parseOptionalCoord(r[12]),
+          travel,
+          url: String(r[18] || '').trim(),
+          urlLabel: String(r[19] || '').trim(),
+          phone: String(r[20] || '').trim(),
+          videoUrl: String(r[21] || '').trim(),
+          videoLabel: String(r[22] || '').trim(),
+          images: parsePipeList(r[23]),
+          passDeal,
+          addons
+        };
+      })
+      .filter(Boolean);
+
+    const nearbyByDay = {};
+    (vr[6]?.values || []).forEach((r) => {
+      const id = String(r[0] || '').trim();
+      const dayId = parseSheetDate(r[1]);
+      const name = String(r[2] || '').trim();
+      if (!id || !dayId || !name) return;
+      if (!nearbyByDay[dayId]) nearbyByDay[dayId] = [];
+      nearbyByDay[dayId].push({
+        id,
+        name,
+        deal: String(r[3] || '').trim(),
+        note: String(r[4] || '').trim(),
+        isOptionalActivity: parseBool(r[5]),
+        lat: parseOptionalCoord(r[6]),
+        lng: parseOptionalCoord(r[7]),
+        mode: String(r[8] || 'drive').trim(),
+        eta: String(r[9] || '').trim(),
+        from: String(r[10] || '').trim(),
+        origin: String(r[11] || '').trim(),
+        dest: String(r[12] || '').trim(),
+        passUrl: String(r[13] || '').trim(),
+        siteUrl: String(r[14] || '').trim(),
+        images: parsePipeList(r[15])
+      });
+    });
+
     ctx.connected = true;
     ctx.lastSyncedAt = new Date();
-    return { checklistRows, expenseRows, sharedItinerary, stateRow };
+    return {
+      checklistRows,
+      expenseRows,
+      sharedItinerary,
+      stateRow,
+      daysRows,
+      essentialsRows,
+      scheduleRows,
+      nearbyByDay
+    };
   }
 
   async function updateChecklistDone(rowNumber, done) {
@@ -209,9 +337,10 @@
       ctx.accessToken = e.data.accessToken || null;
       ctx.userEmail = e.data.userEmail || '';
       ctx.userName = e.data.userName || e.data.userEmail || '';
+      ctx.userRole = e.data.userRole || 'owner';
       ctx.spreadsheetId = e.data.spreadsheetId || '';
       if (typeof window.onVacationSheetsAuth === 'function') {
-        window.onVacationSheetsAuth(Boolean(e.data.triggerSync));
+        window.onVacationSheetsAuth(Boolean(e.data.triggerSync), ctx.userRole);
       }
     }
   });

@@ -492,6 +492,7 @@ function postVacationAuth(triggerSync = false) {
       accessToken: state.accessToken,
       userEmail: state.userEmail,
       userName: state.userDisplayName || state.userEmail,
+      userRole: state.userRole || 'owner',
       spreadsheetId: state.config.VACATION_SPREADSHEET_ID,
       triggerSync
     },
@@ -507,7 +508,7 @@ function openVacationArea() {
   const frame = document.getElementById('vacation-frame');
   if (frame) {
     if (!state.vacationLoaded) {
-      frame.src = './vacation/index.html?v=20261211b';
+      frame.src = './vacation/index.html?v=20261212a';
       state.vacationLoaded = true;
     } else {
       postVacationAuth(true);
@@ -515,8 +516,11 @@ function openVacationArea() {
   }
 
   const sheetLink = document.getElementById('link-open-vacation-sheet');
-  if (sheetLink && state.config.VACATION_SPREADSHEET_ID) {
-    sheetLink.href = 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(state.config.VACATION_SPREADSHEET_ID) + '/edit';
+  if (sheetLink) {
+    if (state.config.VACATION_SPREADSHEET_ID) {
+      sheetLink.href = 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(state.config.VACATION_SPREADSHEET_ID) + '/edit';
+    }
+    sheetLink.classList.toggle('hidden', state.userRole !== 'owner');
   }
 
   const badge = document.getElementById('vacation-user-badge');
@@ -888,6 +892,9 @@ window.addEventListener('message', (e) => {
   if (e.origin !== window.location.origin) return;
   if (e.data && e.data.type === 'MYPFC_VACATION_READY') {
     postVacationAuth(true);
+  } else if (e.data && e.data.type === 'MYPFC_VACATION_THEME') {
+    const vacShell = document.getElementById('vacation-shell');
+    if (vacShell) vacShell.classList.toggle('vacation-shell-light', e.data.theme === 'light');
   } else if (e.data && e.data.type === 'MYPFC_VACATION_AUTH_EXPIRED') {
     showToast('Session expired — please sign in again.', true);
     handleSignOut();

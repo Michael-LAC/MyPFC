@@ -244,7 +244,7 @@ const SCHEDULE_ITEMS = [
     url: 'https://www.birdiesva.com/new-page', urlLabel: 'About & Reserve', videoUrl: '', phone: '(804) 525-9321'
   },
   {
-    id: 'wed_jefferson', dayId: '2026-12-16', time: '1:00 PM', fixedTime: false,
+    id: 'wed_jefferson', images: ["https://commons.wikimedia.org/wiki/Special:FilePath/The_Jefferson_Hotel.jpg?width=900", "https://commons.wikimedia.org/wiki/Special:FilePath/Jefferson_Hotel_Richmond_VA.jpg?width=900", "https://commons.wikimedia.org/wiki/Special:FilePath/Jefferson_Hotel,_Richmond,_VA_IMG_4050.JPG?width=900"], dayId: '2026-12-16', time: '1:00 PM', fixedTime: false,
     title: 'The Jefferson Hotel Holiday Lobby',
     notes: 'Free walk-in Sun 5 PM–Fri 4 PM. Towering Christmas tree & iconic historic lobby — leave the car parked near Birdie\'s!',
     baseCost: 0,
@@ -255,7 +255,7 @@ const SCHEDULE_ITEMS = [
     videoUrl: 'https://www.youtube.com/watch?v=yvSDVoAi3hE', videoLabel: 'Christmas Video Tour', phone: ''
   },
   {
-    id: 'wed_carytown', dayId: '2026-12-16', time: '2:00 PM', fixedTime: false,
+    id: 'wed_carytown', images: ["https://commons.wikimedia.org/wiki/Special:FilePath/Cary_Court_in_Richmond,_Virginia_(Carytown)_(10060607076).jpg?width=900"], dayId: '2026-12-16', time: '2:00 PM', fixedTime: false,
     title: 'Carytown Boutique & Café Stroll',
     notes: 'Shops open 10 AM–6 PM. Relaxed local boutiques, candles & cafés before driving ~1 hr east to Williamsburg.',
     baseCost: 0,
@@ -284,7 +284,7 @@ const SCHEDULE_ITEMS = [
 
   // Thu Dec 17
   {
-    id: 'thu_market', dayId: '2026-12-17', time: '12:00 PM', fixedTime: false,
+    id: 'thu_market', images: ["https://commons.wikimedia.org/wiki/Special:FilePath/Williamsburg_Farmers%27_Market_1.jpg?width=900", "https://commons.wikimedia.org/wiki/Special:FilePath/Colonial_Williamsburg_(December,_2011)_-_Christmas_decorations_67.JPG?width=900"], dayId: '2026-12-17', time: '12:00 PM', fixedTime: false,
     title: '2026 Williamsburg Christmas Market',
     notes: 'Court St (by Bicentennial Park). Free walk-in Thursdays 11 AM–6 PM — 50 artisan chalets, glühwein, firepits & holiday music.',
     baseCost: 0,
@@ -298,7 +298,7 @@ const SCHEDULE_ITEMS = [
     url: 'https://www.culture-fix.org/christmasmarket', urlLabel: 'Full Event Site', videoUrl: '', phone: ''
   },
   {
-    id: 'thu_merchants', dayId: '2026-12-17', time: '2:00 PM', fixedTime: false,
+    id: 'thu_merchants', images: ["https://commons.wikimedia.org/wiki/Special:FilePath/Colonial_Williamsburg_(December,_2011)_-_Christmas_decorations_67.JPG?width=900", "https://commons.wikimedia.org/wiki/Special:FilePath/MerchantsSquare.jpg?width=900", "https://commons.wikimedia.org/wiki/Special:FilePath/Duke_of_Gloucester_Street,_Colonial_Williamsburg,_Virginia_-_panoramio.jpg?width=900"], dayId: '2026-12-17', time: '2:00 PM', fixedTime: false,
     title: 'Merchants Square & CW Holiday Wreath Walk',
     notes: 'Over 40 boutiques, Colonial Williamsburg\'s natural holiday wreaths & Williamsburg Lodge decor — just 1 block from the market.',
     baseCost: 0,
@@ -340,7 +340,7 @@ const SCHEDULE_ITEMS = [
 
   // Sat Dec 19
   {
-    id: 'sat_wmarket', dayId: '2026-12-19', time: '11:00 AM', fixedTime: true,
+    id: 'sat_wmarket', images: ["https://commons.wikimedia.org/wiki/Special:FilePath/VaVineyard.jpg?width=900", "https://commons.wikimedia.org/wiki/Special:FilePath/Virginia_Wine_Camp_-_Philip_Carter_Winery_Cabernet_Franc.jpg?width=900"], dayId: '2026-12-19', time: '11:00 AM', fixedTime: true,
     title: 'Holiday Market at The Williamsburg Winery',
     notes: '5800 Wessex Hundred (11 AM–2 PM). Your Eventbrite RSVP is already confirmed!',
     baseCost: 0, addons: [], anthonyPick: true, isWine: true, alreadyBooked: true, tag: '✓ RSVPed',
@@ -349,7 +349,7 @@ const SCHEDULE_ITEMS = [
     videoUrl: 'https://www.youtube.com/watch?v=L4Efh7lFUeU', videoLabel: 'Winery Video Tour', phone: ''
   },
   {
-    id: 'sat_wflights', dayId: '2026-12-19', time: '12:30 PM', fixedTime: false,
+    id: 'sat_wflights', images: ["https://commons.wikimedia.org/wiki/Special:FilePath/Virginia_Wine_Camp_-_Philip_Carter_Winery_Cabernet_Franc.jpg?width=900", "https://commons.wikimedia.org/wiki/Special:FilePath/VaVineyard.jpg?width=900"], dayId: '2026-12-19', time: '12:30 PM', fixedTime: false,
     title: 'The Williamsburg Winery Tasting Flights',
     notes: 'Walk-in wine flights daily in Susan Constant Hall right on the same estate after the Holiday Market.',
     baseCost: 45, addons: [], anthonyPick: true, isWine: true, tag: 'Walk-In',
@@ -365,7 +365,7 @@ const SCHEDULE_ITEMS = [
     url: 'https://fattunagrill.com/?fte_view=reservations', urlLabel: 'Menu & Reserve', videoUrl: '', phone: '(757) 903-2811'
   },
   {
-    id: 'sat_grand', dayId: '2026-12-19', time: '7:00 PM', fixedTime: true,
+    id: 'sat_grand', images: ["https://commons.wikimedia.org/wiki/Special:FilePath/Colonial_Williamsburg_grand_illumination.jpg?width=900", "https://commons.wikimedia.org/wiki/Special:FilePath/Colonial_Williamsburg_Governor%27s_Palace.jpg?width=900", "https://commons.wikimedia.org/wiki/Special:FilePath/Colonial_Williamsburg_(December,_2011)_-_Christmas_decorations_67.JPG?width=900"], dayId: '2026-12-19', time: '7:00 PM', fixedTime: true,
     title: 'Colonial Williamsburg Grand Illumination Fireworks',
     notes: 'Free outdoor fireworks, Fife & Drum, and cresset-lit historic streets at 7:00 PM. Head over right after Fat Tuna.',
     baseCost: 0, addons: [], anthonyPick: true, isWine: false, tag: 'Free Event',
@@ -377,7 +377,7 @@ const SCHEDULE_ITEMS = [
 
   // Sun Dec 20
   {
-    id: 'sun_saude', dayId: '2026-12-20', time: '1:00 PM', fixedTime: false,
+    id: 'sun_saude', images: ["https://commons.wikimedia.org/wiki/Special:FilePath/VineyardPanorama.jpg?width=900", "https://commons.wikimedia.org/wiki/Special:FilePath/VaVineyard.jpg?width=900"], dayId: '2026-12-20', time: '1:00 PM', fixedTime: false,
     title: 'Saudé Creek Vineyards & Live Music',
     notes: '16230 Cooks Mill Rd, Lanexa. First-come, first-served ($22/person for 8 pours). Live music 1–4 PM. Bring Trader Joe\'s picnic snacks!',
     baseCost: 44, addons: [], anthonyPick: false, isWine: true, tag: 'Walk-In',
@@ -403,7 +403,7 @@ const SCHEDULE_ITEMS = [
     url: 'https://williamsburgbotanicalgarden.org/visit/', urlLabel: 'Garden Guide', videoUrl: '', phone: ''
   },
   {
-    id: 'mon_yankee', dayId: '2026-12-21', time: '2:30 PM', fixedTime: false,
+    id: 'mon_yankee', images: ["https://commons.wikimedia.org/wiki/Special:FilePath/Williamsburg_Soap_and_Candle_Factory,_Virginia_(30-06-2008).jpg?width=900"], dayId: '2026-12-21', time: '2:30 PM', fixedTime: false,
     title: 'Yankee Candle Village',
     notes: '2200 Richmond Rd. Free to explore! Huge candle paradise & Bavarian Holiday Park where it snows indoors.',
     baseCost: 0, addons: [], anthonyPick: false, isWine: false, tag: 'Free Walk-In',
@@ -422,7 +422,7 @@ const SCHEDULE_ITEMS = [
 
   // Tue Dec 22
   {
-    id: 'tue_yorktown', dayId: '2026-12-22', time: '11:30 AM', fixedTime: false,
+    id: 'tue_yorktown', images: ["https://commons.wikimedia.org/wiki/Special:FilePath/Yorktown_Beach,_Yorktown,_VA.jpg?width=900", "https://commons.wikimedia.org/wiki/Special:FilePath/YorkHallYorktown.jpg?width=900", "https://commons.wikimedia.org/wiki/Special:FilePath/Christmas_Wreath_Yorktown_(16105948581).jpg?width=900"], dayId: '2026-12-22', time: '11:30 AM', fixedTime: false,
     title: 'Historic Yorktown: Riverwalk & Gallery at York Hall',
     notes: 'Scenic Colonial Parkway drive. Park at Riverwalk Landing, stroll the waterfront & walk ~5 min up to the free Christmas in Yorktown exhibit (Tue–Sat 10 AM–4 PM).',
     baseCost: 0, addons: [], anthonyPick: false, isWine: false, tag: 'Free Outing',
@@ -449,7 +449,7 @@ const SCHEDULE_ITEMS = [
 
   // Wed Dec 23
   {
-    id: 'wed23_vmfa', dayId: '2026-12-23', time: '12:00 PM', fixedTime: false,
+    id: 'wed23_vmfa', images: ["https://commons.wikimedia.org/wiki/Special:FilePath/Virginia_Museum_of_Fine_Arts_(5393974101).jpg?width=900", "https://commons.wikimedia.org/wiki/Special:FilePath/Virginia_Museum_of_Fine_Arts_atrium.jpg?width=900", "https://commons.wikimedia.org/wiki/Special:FilePath/Faberg%C3%A9_VMFA_(5991461449).jpg?width=900"], dayId: '2026-12-23', time: '12:00 PM', fixedTime: false,
     title: 'Virginia Museum of Fine Arts (VMFA)',
     notes: '200 N Arthur Ashe Blvd, Richmond. Always free general admission (Wed 10 AM–9 PM). Relaxing final stop before heading ~20 min to RIC.',
     baseCost: 0, addons: [], anthonyPick: false, isWine: false, tag: 'Free Walk-In',
