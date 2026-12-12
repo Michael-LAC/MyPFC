@@ -27,7 +27,7 @@
   <main id="login-screen" class="min-h-screen flex items-center justify-center p-4">
     <div class="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-8 text-center fade-in">
       <img src="./icons/icon-192.png" alt="MyPFC" class="mx-auto w-14 h-14 rounded-2xl shadow-lg border border-slate-700/60 mb-5" />
-      <h1 class="text-xl font-semibold tracking-tight text-white">Private Finance Console</h1>
+      <h1 class="text-xl font-semibold tracking-tight text-white">MyPFC</h1>
       <p class="text-sm text-slate-400 mt-1.5 mb-7">
         Authorized Google account required.
       </p>
@@ -63,6 +63,15 @@
         </div>
 
         <div class="flex items-center gap-2 shrink-0">
+          <button
+            id="btn-open-vacation"
+            type="button"
+            class="inline-flex items-center gap-1.5 text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 px-3 py-2 rounded-lg border border-emerald-500/30 transition"
+            title="Open Virginia Holiday Trip"
+          >
+            <i data-lucide="compass" class="w-3.5 h-3.5"></i>
+            <span class="hidden sm:inline">Vacation</span>
+          </button>
           <button
             id="btn-sync"
             type="button"
@@ -670,9 +679,69 @@
     </div>
   </div>
 
+  <!-- 3. Vacation Area Shell (Dedicated full-viewport container for Virginia Holiday Trip) -->
+  <div id="vacation-shell" class="hidden fixed inset-0 z-40 flex flex-col bg-[#0a0f0e]">
+    <header class="shrink-0 bg-[#0d1413]/95 backdrop-blur border-b border-white/10">
+      <div class="max-w-5xl mx-auto px-3 sm:px-5 h-12 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <button
+            id="btn-back-to-finances"
+            type="button"
+            class="hidden inline-flex items-center gap-1.5 text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 px-2.5 py-1.5 rounded-lg border border-white/10 transition shrink-0"
+          >
+            <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>
+            <span>Finances</span>
+          </button>
+          <div class="flex items-center gap-2 min-w-0">
+            <img src="./icons/icon-192.png" alt="MyPFC" class="w-6 h-6 rounded-md border border-white/15 shrink-0" />
+            <span class="text-xs sm:text-sm font-semibold text-white truncate">Virginia Holiday</span>
+            <span id="vacation-user-badge" class="hidden sm:inline text-[11px] text-emerald-300/80 truncate"></span>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button
+            id="btn-vacation-sync"
+            type="button"
+            class="inline-flex items-center gap-1.5 text-xs font-medium bg-white/5 hover:bg-white/10 text-emerald-200 px-2.5 py-1.5 rounded-lg border border-white/10 transition"
+            title="Sync shared trip Sheet"
+          >
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+            <span class="hidden sm:inline">Sync</span>
+          </button>
+          <a
+            id="link-open-vacation-sheet"
+            href="https://docs.google.com/spreadsheets/d/1-9WpnAUiWaoj6QIxDdW56fDQbRpEYfxQ1pwE4hQxtMY/edit"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex items-center gap-1.5 text-xs font-medium bg-white/5 hover:bg-white/10 text-slate-200 px-2.5 py-1.5 rounded-lg border border-white/10 transition"
+            title="Open Shared Trip Google Sheet"
+          >
+            <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+            <span class="hidden sm:inline">Sheet</span>
+          </a>
+          <button
+            id="btn-vacation-signout"
+            type="button"
+            class="inline-flex items-center gap-1.5 text-xs font-medium bg-rose-950/60 hover:bg-rose-900/70 text-rose-200 px-2.5 py-1.5 rounded-lg border border-rose-800/70 transition"
+          >
+            <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+            <span class="hidden sm:inline">Sign Out</span>
+          </button>
+        </div>
+      </div>
+    </header>
+    <iframe
+      id="vacation-frame"
+      src="about:blank"
+      title="Virginia Holiday Trip — Dec 15–23, 2026"
+      class="flex-1 w-full border-0 bg-[#0a0f0e]"
+      allow="geolocation"
+    ></iframe>
+  </div>
+
   <!-- Toast -->
   <div id="toast" class="hidden fixed bottom-5 right-5 z-50 max-w-sm bg-slate-800 border border-slate-700 text-slate-100 text-xs font-medium px-4 py-3 rounded-xl shadow-xl fade-in"></div>
 
-  <script type="module" src="./js/app.js?v=20261210b"></script>
+  <script type="module" src="./js/app.js?v=20261211b"></script>
 </body>
 </html>

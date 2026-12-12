@@ -1,5 +1,5 @@
-import { loadConfig } from './config.js?v=20261205a';
-import { requestGoogleToken, verifyAuthorizedUser, revokeGoogleToken } from './auth.js?v=20261205a';
+import { loadConfig } from './config.js?v=20261211b';
+import { requestGoogleToken, verifyAuthorizedUser, revokeGoogleToken } from './auth.js?v=20261211b';
 import { fetchAllSheetData, batchUpdateCells, appendRow } from './sheets.js?v=20261205a';
 import {
   groupBillsIntoBuckets,
@@ -26,6 +26,9 @@ const state = {
   config: loadConfig(),
   accessToken: null,
   userEmail: null,
+  userRole: null,
+  userDisplayName: '',
+  vacationLoaded: false,
   activeTab: 'projector',
   billsViewMode: 'buckets',
   expandedBuckets: new Set(),
@@ -480,6 +483,63 @@ async function handleUpdateTodoStatus(todoRow, nextStatus) {
   }
 }
 
+function postVacationAuth(triggerSync = false) {
+  const frame = document.getElementById('vacation-frame');
+  if (!frame || !frame.contentWindow || !state.accessToken) return;
+  frame.contentWindow.postMessage(
+    {
+      type: 'MYPFC_VACATION_AUTH',
+      accessToken: state.accessToken,
+      userEmail: state.userEmail,
+      userName: state.userDisplayName || state.userEmail,
+      spreadsheetId: state.config.VACATION_SPREADSHEET_ID,
+      triggerSync
+    },
+    window.location.origin
+  );
+}
+
+function openVacationArea() {
+  try {
+    sessionStorage.setItem('mypfc_vacation_auth', '1');
+  } catch (_) {}
+
+  const frame = document.getElementById('vacation-frame');
+  if (frame) {
+    if (!state.vacationLoaded) {
+      frame.src = './vacation/index.html?v=20261211b';
+      state.vacationLoaded = true;
+    } else {
+      postVacationAuth(true);
+    }
+  }
+
+  const sheetLink = document.getElementById('link-open-vacation-sheet');
+  if (sheetLink && state.config.VACATION_SPREADSHEET_ID) {
+    sheetLink.href = 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(state.config.VACATION_SPREADSHEET_ID) + '/edit';
+  }
+
+  const badge = document.getElementById('vacation-user-badge');
+  if (badge) badge.textContent = state.userEmail || '';
+
+  const backBtn = document.getElementById('btn-back-to-finances');
+  if (backBtn) {
+    backBtn.classList.toggle('hidden', state.userRole !== 'owner');
+  }
+
+  document.getElementById('login-screen').classList.add('hidden');
+  document.getElementById('app-shell').classList.add('hidden');
+  document.getElementById('vacation-shell').classList.remove('hidden');
+  refreshIcons();
+}
+
+function closeVacationArea() {
+  if (state.userRole !== 'owner') return;
+  document.getElementById('vacation-shell').classList.add('hidden');
+  document.getElementById('app-shell').classList.remove('hidden');
+  refreshIcons();
+}
+
 function handleSignIn() {
   clearLoginError();
   requestGoogleToken(
@@ -488,16 +548,29 @@ function handleSignIn() {
       const btnLabel = document.getElementById('signin-btn-label');
       btnLabel.textContent = 'Verifying account...';
       try {
-        const email = await verifyAuthorizedUser(token, state.config.ALLOWED_EMAIL_HASH);
+        const user = await verifyAuthorizedUser(token, state.config.AUTHORIZED_USERS || state.config.ALLOWED_EMAIL_HASH);
         state.accessToken = token;
-        state.userEmail = email;
-        document.getElementById('user-email-badge').textContent = email;
+        state.userEmail = user.email;
+        state.userRole = user.role;
+        state.userDisplayName = user.displayName || user.email;
+        btnLabel.textContent = 'Sign in with Google';
+
+        if (user.role === 'vacation' || user.defaultArea === 'vacation') {
+          openVacationArea();
+          return;
+        }
+
+        try {
+          sessionStorage.setItem('mypfc_vacation_auth', '1');
+        } catch (_) {}
+
+        document.getElementById('user-email-badge').textContent = user.email;
         document.getElementById('link-open-sheet').href =
           'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(state.config.SPREADSHEET_ID) + '/edit';
 
         document.getElementById('login-screen').classList.add('hidden');
+        document.getElementById('vacation-shell').classList.add('hidden');
         document.getElementById('app-shell').classList.remove('hidden');
-        btnLabel.textContent = 'Sign in with Google';
         await syncFromSheets();
       } catch (err) {
         showLoginError(err.message || 'Authentication failed.');
@@ -506,15 +579,24 @@ function handleSignIn() {
     },
     (errMsg) => {
       showLoginError(errMsg);
-      
     }
   );
 }
 
 function handleSignOut() {
   revokeGoogleToken(state.accessToken);
+  try {
+    sessionStorage.removeItem('mypfc_vacation_auth');
+  } catch (_) {}
   state.accessToken = null;
   state.userEmail = null;
+  state.userRole = null;
+  state.userDisplayName = '';
+  state.vacationLoaded = false;
+  const vacFrame = document.getElementById('vacation-frame');
+  if (vacFrame) vacFrame.src = 'about:blank';
+  const backBtn = document.getElementById('btn-back-to-finances');
+  if (backBtn) backBtn.classList.add('hidden');
   state.bills = [];
   state.cards = [];
   state.income = [];
@@ -559,6 +641,7 @@ function handleSignOut() {
   });
 
   document.getElementById('app-shell').classList.add('hidden');
+  document.getElementById('vacation-shell').classList.add('hidden');
   document.getElementById('login-screen').classList.remove('hidden');
   showToast('Signed out and cleared session.');
 }
@@ -781,6 +864,35 @@ function switchTab(tabName) {
 // Event Wiring
 document.getElementById('btn-google-signin').addEventListener('click', handleSignIn);
 document.getElementById('btn-signout').addEventListener('click', handleSignOut);
+const openVacBtn = document.getElementById('btn-open-vacation');
+if (openVacBtn) openVacBtn.addEventListener('click', openVacationArea);
+const backFinBtn = document.getElementById('btn-back-to-finances');
+if (backFinBtn) backFinBtn.addEventListener('click', closeVacationArea);
+const vacSignoutBtn = document.getElementById('btn-vacation-signout');
+if (vacSignoutBtn) vacSignoutBtn.addEventListener('click', handleSignOut);
+const vacSyncBtn = document.getElementById('btn-vacation-sync');
+if (vacSyncBtn) {
+  vacSyncBtn.addEventListener('click', () => {
+    postVacationAuth(true);
+  });
+}
+const vacFrameEl = document.getElementById('vacation-frame');
+if (vacFrameEl) {
+  vacFrameEl.addEventListener('load', () => {
+    if (state.vacationLoaded && state.accessToken) {
+      postVacationAuth(true);
+    }
+  });
+}
+window.addEventListener('message', (e) => {
+  if (e.origin !== window.location.origin) return;
+  if (e.data && e.data.type === 'MYPFC_VACATION_READY') {
+    postVacationAuth(true);
+  } else if (e.data && e.data.type === 'MYPFC_VACATION_AUTH_EXPIRED') {
+    showToast('Session expired — please sign in again.', true);
+    handleSignOut();
+  }
+});
 document.getElementById('btn-sync').addEventListener('click', syncFromSheets);
 document.getElementById('btn-close-edit').addEventListener('click', closeEditModal);
 document.getElementById('btn-cancel-edit').addEventListener('click', closeEditModal);

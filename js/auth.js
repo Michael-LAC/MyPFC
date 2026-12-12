@@ -1,4 +1,4 @@
-import { SCOPES } from './config.js?v=20261205a';
+import { SCOPES } from './config.js?v=20261211b';
 
 async function sha256Hex(text) {
   const bytes = new TextEncoder().encode(text);
@@ -38,7 +38,7 @@ export function requestGoogleToken(clientId, onSuccess, onError) {
   }
 }
 
-export async function verifyAuthorizedUser(token, allowedEmailHash) {
+export async function verifyAuthorizedUser(token, authorizedUsersOrHash) {
   const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
     headers: { Authorization: 'Bearer ' + token }
   });
@@ -48,12 +48,23 @@ export async function verifyAuthorizedUser(token, allowedEmailHash) {
   const email = String(profile.email || '').trim().toLowerCase();
   const hash = await sha256Hex(email);
 
-  if (!profile.email_verified || hash !== allowedEmailHash) {
+  const users = Array.isArray(authorizedUsersOrHash)
+    ? authorizedUsersOrHash
+    : [{ emailHash: authorizedUsersOrHash, role: 'owner', defaultArea: 'finances', displayName: '' }];
+
+  const matched = users.find((u) => u.emailHash === hash);
+
+  if (!profile.email_verified || !matched) {
     revokeGoogleToken(token);
-    throw new Error('Access denied. This console is restricted to a single authorized Google account.');
+    throw new Error('Access denied. This app is restricted to authorized Google accounts.');
   }
 
-  return email;
+  return {
+    email,
+    role: matched.role || 'owner',
+    defaultArea: matched.defaultArea || (matched.role === 'vacation' ? 'vacation' : 'finances'),
+    displayName: matched.displayName || profile.given_name || email
+  };
 }
 
 export function revokeGoogleToken(token) {

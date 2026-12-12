@@ -1,7 +1,22 @@
 export const DEFAULT_CONFIG = {
   CLIENT_ID: '1048322108706-rj2sgrmi5ki8pjbjnf96l9v7i8ia1qrv.apps.googleusercontent.com',
   SPREADSHEET_ID: '1msYZtDkgZuctMRgWyLpV9kxA0ovYfcZnW7Ux2vtR8HI',
-  ALLOWED_EMAIL_HASH: '6f36593b758e77001e3d42b5c56d9214c1f80747f59f0a42795bd459e45f5c8c'
+  VACATION_SPREADSHEET_ID: '1-9WpnAUiWaoj6QIxDdW56fDQbRpEYfxQ1pwE4hQxtMY',
+  ALLOWED_EMAIL_HASH: '6f36593b758e77001e3d42b5c56d9214c1f80747f59f0a42795bd459e45f5c8c',
+  AUTHORIZED_USERS: [
+    {
+      emailHash: '6f36593b758e77001e3d42b5c56d9214c1f80747f59f0a42795bd459e45f5c8c',
+      role: 'owner',
+      defaultArea: 'finances',
+      displayName: 'Michael'
+    },
+    {
+      emailHash: '032a9871430d1762c114b7f92b9af2c5c5fa8a1ea6c69772434a05b7f3bcfdf5',
+      role: 'vacation',
+      defaultArea: 'vacation',
+      displayName: 'Anthony'
+    }
+  ]
 };
 
 export const SCOPES = 'https://www.googleapis.com/auth/spreadsheets openid email profile';

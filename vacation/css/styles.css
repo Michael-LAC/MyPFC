@@ -1,0 +1,134 @@
+:root {
+  --bg: #090d0c;
+  --surface: #121a18;
+  --surface-elevated: #182320;
+  --border: rgba(255, 255, 255, 0.08);
+  --accent: #34d399;
+  --gold: #fbbf24;
+  --wine: #fb7185;
+}
+html, body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background-color: var(--bg);
+  color: #f1f5f3;
+  overscroll-behavior-x: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+.glass-header {
+  background: rgba(9, 13, 12, 0.86);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+.glass-card {
+  background: linear-gradient(180deg, rgba(24, 35, 32, 0.88) 0%, rgba(16, 24, 22, 0.94) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.55);
+}
+
+/* Dark iOS-style Wheel Picker */
+.wheel-col {
+  height: 156px;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  -webkit-overflow-scrolling: touch;
+  cursor: grab;
+  user-select: none;
+  position: relative;
+}
+.wheel-col:active { cursor: grabbing; }
+.wheel-spacer { height: 56px; flex-shrink: 0; }
+.wheel-item {
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  scroll-snap-align: center;
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: #52635d;
+  transition: color 0.15s ease, transform 0.15s ease;
+}
+.wheel-item.active {
+  color: #34d399;
+  font-weight: 800;
+  transform: scale(1.14);
+}
+.wheel-highlight {
+  position: absolute;
+  top: 56px;
+  left: 0;
+  right: 0;
+  height: 44px;
+  background: rgba(52, 211, 153, 0.09);
+  border-top: 1px solid rgba(52, 211, 153, 0.25);
+  border-bottom: 1px solid rgba(52, 211, 153, 0.25);
+  border-radius: 12px;
+  pointer-events: none;
+}
+
+@keyframes fadeSlide {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.day-fade { animation: fadeSlide 0.22s ease-out; }
+
+/* Timeline vertical rail */
+.timeline-rail {
+  position: relative;
+}
+.timeline-rail::before {
+  content: '';
+  position: absolute;
+  left: 11px;
+  top: 16px;
+  bottom: 16px;
+  width: 2px;
+  background: linear-gradient(180deg, rgba(52,211,153,0.4) 0%, rgba(255,255,255,0.08) 100%);
+  border-radius: 99px;
+}
+
+/* Dark Leaflet Overrides */
+.leaflet-container {
+  background: #0c1211 !important;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
+}
+.leaflet-popup-content-wrapper, .leaflet-popup-tip {
+  background: #141f1c !important;
+  color: #f1f5f3 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 10px 28px rgba(0,0,0,0.65) !important;
+  border-radius: 12px !important;
+}
+.leaflet-popup-content { margin: 10px 12px !important; font-size: 12px; line-height: 1.4; }
+.leaflet-control-attribution {
+  background: rgba(9, 13, 12, 0.72) !important;
+  color: #71717a !important;
+  font-size: 9px !important;
+}
+.leaflet-control-attribution a { color: #a1a1aa !important; }
+.leaflet-control-zoom a {
+  background: #141f1c !important;
+  color: #e4e4e7 !important;
+  border-color: rgba(255,255,255,0.12) !important;
+}
+.leaflet-control-zoom a:hover { background: #1e2e2a !important; color: #34d399 !important; }
+.map-pin {
+  display: flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 9999px;
+  font-size: 11px; font-weight: 800;
+  border: 2px solid #090d0c;
+  box-shadow: 0 3px 10px rgba(0,0,0,0.6);
+}
+.map-pin-main { background: #34d399; color: #052016; }
+.map-pin-star { background: #fbbf24; color: #1c1203; }
+.map-pin-opt { background: #a78bfa; color: #120826; }
+.map-pin-ghost {
+  width: 18px; height: 18px; font-size: 10px;
+  background: rgba(251, 191, 36, 0.25); color: #fde68a;
+  border: 1.5px dashed #fbbf24;
+}
+  
