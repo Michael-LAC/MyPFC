@@ -2,6 +2,7 @@ export const DEFAULT_CONFIG = {
   CLIENT_ID: '1048322108706-rj2sgrmi5ki8pjbjnf96l9v7i8ia1qrv.apps.googleusercontent.com',
   SPREADSHEET_ID: '1msYZtDkgZuctMRgWyLpV9kxA0ovYfcZnW7Ux2vtR8HI',
   VACATION_SPREADSHEET_ID: '1-9WpnAUiWaoj6QIxDdW56fDQbRpEYfxQ1pwE4hQxtMY',
+  MOM_SPREADSHEET_ID: '1lAVqvLaJQ33WenJsb8TXrAB8sV4yHu1ifwgwdHqgOfo',
   ALLOWED_EMAIL_HASH: '6f36593b758e77001e3d42b5c56d9214c1f80747f59f0a42795bd459e45f5c8c',
   AUTHORIZED_USERS: [
     {
@@ -23,7 +24,7 @@ export const SCOPES = 'https://www.googleapis.com/auth/spreadsheets openid email
 
 export const SHEET_RANGES = [
   'Bills!A2:J200',
-  'Credit_Cards!A2:M100',
+  'Credit_Cards!A2:O100',
   'Income!A2:G50',
   'Accounts!A2:G50',
   'Mortgage_Schedule!A2:H20',
@@ -31,12 +32,20 @@ export const SHEET_RANGES = [
   'CIT_Transfers!A2:F200',
   'Card_Rewards!A2:H100',
   'Action_Items!A2:K100',
-  'Transactions_Audit!A2:K500',
+  'Transactions_Audit!A2:L1000',
   'Rate_History!A2:I500',
-  'Receipts!A2:H500',
+  'Receipts!A2:I500',
   'Card_Vault!A2:E100',
   'Checking_Ledger!A2:F2000',
-  'Sync_Log!A2:H300'
+  'Sync_Log!A2:H300',
+  'Retirement_Portfolio!A2:K50'
+];
+
+export const MOM_SHEET_RANGES = [
+  'Mom_Summary!A2:J50',
+  'Mom_Bills_Ledger!A2:M500',
+  'Mom_Rent_Breakdown!A2:N100',
+  'Email_Vetting_Log!A2:H100'
 ];
 
 export const BUCKET_DEFS = [

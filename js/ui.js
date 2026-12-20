@@ -1,5 +1,5 @@
-import { BUCKET_DEFS } from './config.js?v=20261205a';
-import { formatCardNumber, maskCardNumber } from './vault.js?v=20261205a';
+import { BUCKET_DEFS } from './config.js?v=20261218c';
+import { formatCardNumber, maskCardNumber } from './vault.js?v=20261218c';
 import {
   monthlyEquivalent,
   computePromoMonthsLeft,
@@ -8,7 +8,7 @@ import {
   projectCashFlow,
   isSeasonalUtility,
   forecastSeasonalUtilityAmount
-} from './projector.js?v=20261205a';
+} from './projector.js?v=20261218c';
 
 export function escapeHtml(str) {
   return String(str ?? '')
@@ -97,14 +97,229 @@ export function renderKpis(state) {
     .filter((c) => c.hitsChecking)
     .reduce((sum, c) => sum + effectiveAutopayAmount(c), 0);
 
-  document.getElementById('kpi-income').textContent = formatCurrency(monthlyIncome);
-  document.getElementById('kpi-margin').textContent =
-    (margin >= 0 ? '+' : '') + formatCurrency(margin) + ' vs fixed bills';
-  document.getElementById('kpi-outflow').textContent = formatCurrency(monthlyOutflow);
-  document.getElementById('kpi-outflow-annual').textContent = formatCurrency(monthlyOutflow * 12) + ' / yr';
-  document.getElementById('kpi-promo-debt').textContent = formatCurrency(promoDebt);
-  document.getElementById('kpi-promo-monthly').textContent = formatCurrency(promoMonthlyTarget) + ' target / mo';
-  document.getElementById('kpi-cc-autopay').textContent = formatCurrency(monthlyCcAutopay);
+  // Update reference stats inside Bills tab (if present)
+  const setTxt = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = val;
+  };
+  setTxt('kpi-income', formatCurrency(monthlyIncome));
+  setTxt('kpi-margin', (margin >= 0 ? '+' : '') + formatCurrency(margin) + ' vs fixed');
+  setTxt('kpi-outflow', formatCurrency(monthlyOutflow));
+  setTxt('kpi-outflow-annual', formatCurrency(monthlyOutflow * 12) + ' / yr');
+  setTxt('kpi-promo-debt', formatCurrency(promoDebt));
+  setTxt('kpi-promo-monthly', formatCurrency(promoMonthlyTarget) + ' target / mo');
+  setTxt('kpi-cc-autopay', formatCurrency(monthlyCcAutopay));
+
+  // Render actionable "Right Now" Glance Strip at top of dashboard
+  const glance = document.getElementById('dashboard-glance-strip');
+  if (!glance) return;
+
+  const primaryAcct = state.accounts.find((a) => /primary/i.test(a.role) || /checking/i.test(a.type)) || state.accounts[0];
+  const checkingBal = primaryAcct ? primaryAcct.balance : 0;
+
+  const proj = projectCashFlow({
+    startingBalance: checkingBal,
+    cushion: state.cushion,
+    horizonDays: state.horizonDays,
+    income: state.income,
+    bills: state.bills,
+    cards: state.cards,
+    citTransfers: state.citTransfers,
+    rateHistory: state.rateHistory
+  });
+  state._latestProj = proj;
+
+  const sts = computeSafeToSpend(state, state.safeToSpendMonth);
+  const stsOver = sts.remaining < 0;
+  const stsWarn = !stsOver && sts.pctUsed >= 80;
+  const stsBarColor = stsOver ? 'bg-rose-500' : stsWarn ? 'bg-amber-400' : 'bg-emerald-400';
+  const stsTextColor = stsOver ? 'text-rose-300' : stsWarn ? 'text-amber-300' : 'text-emerald-300';
+  const stsPct = Math.min(100, Math.max(0, sts.pctUsed));
+
+  const needsCit = proj.recommendedCitTransfer > 0;
+  const firstSug = proj.suggestions && proj.suggestions[0];
+  const nextDebit = (proj.timeline || []).find((ev) => ev.kind !== 'cit_suggestion' && ev.amount < 0);
+
+  const retTotal = (state.retirementPortfolio || []).reduce((s, h) => s + (h.currentBalance || h.shares * h.price || 0), 0);
+  const { activeOpen } = classifyActionItems(state.actionItems);
+
+  glance.innerHTML = `
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <!-- Hero 1: Schwab Checking & Runway -->
+      <div class="relative overflow-hidden rounded-2xl p-4 border ${
+        needsCit
+          ? 'bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/35 border-amber-500/40'
+          : 'bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/40 border-indigo-500/35'
+      }">
+        <div class="flex items-start justify-between gap-2">
+          <button type="button" data-jump-tab="projector" class="text-left group focus:outline-none">
+            <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-400 group-hover:text-indigo-300 transition">Schwab Checking</span>
+            <p class="text-2xl sm:text-3xl font-mono font-bold text-white tracking-tight mt-0.5">${formatCurrency(checkingBal)}</p>
+          </button>
+          <span class="shrink-0 inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border ${
+            needsCit
+              ? 'bg-amber-500/15 text-amber-200 border-amber-500/35'
+              : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+          }">
+            <i data-lucide="${needsCit ? 'alert-triangle' : 'shield-check'}" class="w-3 h-3"></i>
+            <span>${needsCit ? `Transfer ${formatCurrency(firstSug ? firstSug.totalNeeded : proj.recommendedCitTransfer)}` : `Safe ${state.horizonDays}d`}</span>
+          </span>
+        </div>
+        <div class="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center justify-between gap-2 text-xs">
+          <span class="text-slate-400 truncate">
+            ${
+              needsCit && firstSug
+                ? `Needed by <strong class="text-amber-200 font-mono">${escapeHtml(firstSug.date)}</strong>`
+                : nextDebit
+                  ? `Next: <span class="text-slate-200">${escapeHtml(nextDebit.label)}</span> (<span class="font-mono text-slate-300">${formatCurrency(Math.abs(nextDebit.amount))}</span>)`
+                  : `Low: <span class="font-mono text-slate-200">${formatCurrency(proj.minBalance)}</span>`
+            }
+          </span>
+          <button type="button" data-jump-tab="projector" class="shrink-0 text-indigo-300 hover:text-indigo-200 font-medium inline-flex items-center gap-0.5">
+            <span>Timeline</span>
+            <i data-lucide="chevron-right" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- Hero 2: Monthly Safe-to-Spend Meter -->
+      <div class="relative overflow-hidden rounded-2xl p-4 border ${
+        stsOver
+          ? 'bg-gradient-to-br from-slate-900 via-slate-900 to-rose-950/35 border-rose-500/40'
+          : 'bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/30 border-slate-800'
+      }">
+        <div class="flex items-start justify-between gap-2">
+          <button type="button" data-jump-tab="bills" class="text-left group focus:outline-none">
+            <span class="text-[11px] uppercase tracking-wider font-semibold text-slate-400 group-hover:text-emerald-300 transition">Safe-to-Spend · ${escapeHtml(sts.activeMonth || 'Month')}</span>
+            <div class="flex items-baseline gap-2 mt-0.5">
+              <p class="text-2xl sm:text-3xl font-mono font-bold ${stsTextColor} tracking-tight">${formatCurrency(sts.remaining)}</p>
+              <span class="text-xs font-mono text-slate-400">left of ${formatCurrency(sts.monthlyCap)}</span>
+            </div>
+          </button>
+          <button type="button" data-quick-log-spend="1" class="shrink-0 inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+            <i data-lucide="plus" class="w-3 h-3"></i>
+            <span>Log</span>
+          </button>
+        </div>
+        <div class="mt-3 space-y-1.5">
+          <div class="w-full h-2 bg-slate-950 border border-slate-800 rounded-full overflow-hidden">
+            <div class="${stsBarColor} h-full rounded-full transition-all" style="width:${stsPct.toFixed(1)}%"></div>
+          </div>
+          <div class="flex items-center justify-between text-[11px] text-slate-400 font-mono">
+            <span>${formatCurrency(sts.spent)} spent (${sts.pctUsed.toFixed(0)}%)</span>
+            <button type="button" data-jump-tab="bills" class="font-sans text-indigo-300 hover:text-indigo-200 font-medium inline-flex items-center gap-0.5">
+              <span>Details</span>
+              <i data-lucide="chevron-right" class="w-3 h-3"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Compact Tappable Metric Pills -->
+    <div class="flex items-center gap-2 overflow-x-auto pb-0.5 no-scrollbar">
+      <button type="button" data-jump-tab="cards" class="shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs transition">
+        <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+        <span class="text-slate-400">0% APR</span>
+        <span class="font-mono font-semibold text-amber-300">${formatCurrency(promoDebt)}</span>
+      </button>
+      <button type="button" data-jump-tab="retirement" class="shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs transition">
+        <span class="w-2 h-2 rounded-full bg-indigo-400"></span>
+        <span class="text-slate-400">457(b)</span>
+        <span class="font-mono font-semibold text-white">${retTotal > 0 ? formatCurrency(retTotal) : 'Set up'}</span>
+      </button>
+      <button type="button" data-jump-tab="cards" class="shrink-0 inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-xs transition">
+        <span class="w-2 h-2 rounded-full bg-sky-400"></span>
+        <span class="text-slate-400">CC Autopays</span>
+        <span class="font-mono font-semibold text-slate-200">${formatCurrency(monthlyCcAutopay)}/mo</span>
+      </button>
+      ${
+        activeOpen.length > 0
+          ? `<button type="button" id="btn-glance-todos" class="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-xs text-amber-200 font-semibold transition">
+               <i data-lucide="bell-ring" class="w-3.5 h-3.5 text-amber-300"></i>
+               <span>${activeOpen.length} To-Do${activeOpen.length === 1 ? '' : 's'}</span>
+             </button>`
+          : ''
+      }
+    </div>
+  `;
+}
+
+export function renderTabNotificationDots(state) {
+  const digest = buildSyncDigest(state.syncLog);
+  const unreadText = digest.highlights.map((h) => h.text).join(' ').toLowerCase();
+  const hasUnread = digest.unreadInWindow.length > 0;
+
+  const proj = state._latestProj || null;
+  const needsCit = proj ? proj.recommendedCitTransfer > 0 : false;
+  const hasInFlight = proj ? (proj.timeline || []).some((e) => e.missingAch) : false;
+
+  const urgentPromo = (state.cards || []).some((c) => {
+    if (!c.isZeroApr) return false;
+    const mos = computePromoMonthsLeft(c.promoExpires);
+    return mos !== null && mos <= 2.5;
+  });
+
+  const horizons = (state.retirementPortfolio || []).find((h) => String(h.ticker).toUpperCase() === 'HORIZONS');
+  const empowerBal = horizons ? (horizons.currentBalance || horizons.shares * horizons.price || 0) : 0;
+  const empowerFloor = horizons && horizons.floorAmount > 0 ? horizons.floorAmount : 25000;
+  const retireBelowFloor = empowerBal > 0 && empowerBal < empowerFloor;
+  const retireSurplus = empowerBal > empowerFloor;
+
+  // Jan 15 annual check-in within 30 days
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let jan15 = new Date(now.getFullYear(), 0, 15);
+  if (jan15 < today) jan15 = new Date(now.getFullYear() + 1, 0, 15);
+  const checkInSoon = Math.round((jan15 - today) / 86400000) <= 30;
+
+  const { activeOpen } = classifyActionItems(state.actionItems);
+
+  const dots = {
+    projector: needsCit || hasInFlight
+      ? { show: true, cls: 'bg-amber-400' }
+      : hasUnread && /schwab|checking|cit|cleared|ach|payroll|deposit/.test(unreadText)
+        ? { show: true, cls: 'bg-sky-400' }
+        : { show: false, cls: '' },
+    cards: urgentPromo
+      ? { show: true, cls: 'bg-rose-400' }
+      : hasUnread && /chase|amex|citi|wells|synchrony|sam's|smile|statement|card|purchase|receipt|autopay/.test(unreadText)
+        ? { show: true, cls: 'bg-sky-400' }
+        : { show: false, cls: '' },
+    bills: hasUnread && /edison|sce|socalgas|meternet|burrtec|at&t|hoa|mortgage|bill|renew|insurance|myq|sirius/.test(unreadText)
+      ? { show: true, cls: 'bg-sky-400' }
+      : { show: false, cls: '' },
+    retirement: retireBelowFloor
+      ? { show: true, cls: 'bg-rose-400' }
+      : retireSurplus || checkInSoon
+        ? { show: true, cls: 'bg-amber-400' }
+        : { show: false, cls: '' },
+    more: activeOpen.length > 0
+      ? { show: true, cls: 'bg-amber-400' }
+      : { show: false, cls: '' }
+  };
+
+  Object.entries(dots).forEach(([tab, info]) => {
+    document.querySelectorAll(`[data-tab-dot="${tab}"]`).forEach((el) => {
+      if (info.show) {
+        el.className = `w-2 h-2 rounded-full ${info.cls} ring-2 ring-slate-900`;
+        el.classList.remove('hidden');
+      } else {
+        el.classList.add('hidden');
+      }
+    });
+  });
+
+  // Update header Sync Updates bell badge
+  const bellBadge = document.getElementById('header-sync-badge');
+  if (bellBadge) {
+    if (digest.unreadInWindow.length > 0) {
+      bellBadge.textContent = String(digest.unreadInWindow.length);
+      bellBadge.classList.remove('hidden');
+    } else {
+      bellBadge.classList.add('hidden');
+    }
+  }
 }
 
 export function renderProjectorTab(state) {
@@ -135,30 +350,56 @@ export function renderProjectorTab(state) {
   state._latestSuggestions = proj.suggestions;
 
   const banner = document.getElementById('cit-recommendation-banner');
+  const customFormHtml = state.showCustomCitForm
+    ? `
+      <form id="custom-cit-form" class="w-full mt-3 pt-3 border-t border-slate-800/80 grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-end">
+        <div>
+          <label for="custom-cit-date" class="block text-[11px] text-slate-400 mb-1">Transfer Date</label>
+          <input id="custom-cit-date" type="date" value="${escapeHtml(localTodayIso())}" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-indigo-500" required />
+        </div>
+        <div>
+          <label for="custom-cit-amount" class="block text-[11px] text-slate-400 mb-1">Amount ($)</label>
+          <input id="custom-cit-amount" type="number" step="0.01" min="1" placeholder="e.g. 1500.00" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:outline-none focus:border-indigo-500" required />
+        </div>
+        <div>
+          <label for="custom-cit-note" class="block text-[11px] text-slate-400 mb-1">Note (optional)</label>
+          <input id="custom-cit-note" type="text" placeholder="e.g. Rounded reserve transfer" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-indigo-500" />
+        </div>
+        <div class="flex items-center gap-2">
+          <button id="btn-submit-custom-cit" type="submit" class="flex-1 px-3 py-1.5 text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg transition">Log Transfer</button>
+          <button id="btn-cancel-custom-cit" type="button" class="px-2.5 py-1.5 text-xs text-slate-300 bg-slate-800 hover:bg-slate-700 rounded-lg transition">Cancel</button>
+        </div>
+      </form>`
+    : '';
+
   if (proj.recommendedCitTransfer > 0) {
     const firstSug = proj.suggestions[0];
     banner.className = 'rounded-xl p-4 border bg-amber-950/40 border-amber-700/60 flex flex-wrap items-center justify-between gap-3';
     banner.innerHTML = `
-      <div class="space-y-1">
+      <div class="space-y-1 flex-1 min-w-[220px]">
         <div class="flex items-center gap-2 text-amber-300 font-semibold text-sm">
           <i data-lucide="alert-triangle" class="w-4 h-4 shrink-0"></i>
           <span>${firstSug ? `Next Pay-Period Transfer: ${formatCurrency(firstSug.totalNeeded)} before ${escapeHtml(firstSug.date)}` : `Transfer ${formatCurrency(proj.recommendedCitTransfer)} from Reserve Savings`}</span>
         </div>
         <p class="text-xs text-slate-300">
           ${firstSug
-            ? `Covers ${formatCurrency(firstSug.shortfallNeeded)} shortfall + ${formatCurrency(firstSug.bufferNeeded)} cushion through your ${escapeHtml(firstSug.nextPaycheckDate)} paycheck. Check the inline row below once initiated.`
+            ? `Covers ${formatCurrency(firstSug.shortfallNeeded)} shortfall + ${formatCurrency(firstSug.bufferNeeded)} cushion through your ${escapeHtml(firstSug.nextPaycheckDate)} paycheck. Edit or round the amount inline below.`
             : `Checking dips below your ${formatCurrency(state.cushion)} cushion on ${escapeHtml(proj.firstShortageDate)}.`}
         </p>
       </div>
-      <div class="text-right text-xs text-slate-400 font-mono">
-        <div>Inflows: <span class="text-emerald-300">${formatCurrency(proj.totalInflows, true)}</span></div>
-        <div>Outflows: <span class="text-rose-300">-${formatCurrency(proj.totalOutflows)}</span></div>
+      <div class="flex items-center gap-3">
+        <button id="btn-toggle-custom-cit" type="button" class="text-xs font-medium bg-slate-900/80 hover:bg-slate-800 text-slate-200 border border-slate-700 px-2.5 py-1.5 rounded-lg transition">+ Custom</button>
+        <div class="text-right text-xs text-slate-400 font-mono">
+          <div>Inflows: <span class="text-emerald-300">${formatCurrency(proj.totalInflows, true)}</span></div>
+          <div>Outflows: <span class="text-rose-300">-${formatCurrency(proj.totalOutflows)}</span></div>
+        </div>
       </div>
+      ${customFormHtml}
     `;
   } else {
     banner.className = 'rounded-xl p-4 border bg-emerald-950/40 border-emerald-700/60 flex flex-wrap items-center justify-between gap-3';
     banner.innerHTML = `
-      <div class="space-y-1">
+      <div class="space-y-1 flex-1 min-w-[220px]">
         <div class="flex items-center gap-2 text-emerald-300 font-semibold text-sm">
           <i data-lucide="check-circle-2" class="w-4 h-4 shrink-0"></i>
           <span>Covered Through Next ${state.horizonDays} Days</span>
@@ -167,10 +408,14 @@ export function renderProjectorTab(state) {
           Projected lowest balance stays at <span class="font-mono text-white">${formatCurrency(proj.minBalance)}</span> (on ${escapeHtml(proj.minDate)}), safely above your ${formatCurrency(state.cushion)} cushion.
         </p>
       </div>
-      <div class="text-right text-xs text-slate-400 font-mono">
-        <div>Inflows: <span class="text-emerald-300">${formatCurrency(proj.totalInflows, true)}</span></div>
-        <div>Outflows: <span class="text-rose-300">-${formatCurrency(proj.totalOutflows)}</span></div>
+      <div class="flex items-center gap-3">
+        <button id="btn-toggle-custom-cit" type="button" class="text-xs font-medium bg-slate-900/80 hover:bg-slate-800 text-slate-200 border border-slate-700 px-2.5 py-1.5 rounded-lg transition">+ Log CIT Transfer</button>
+        <div class="text-right text-xs text-slate-400 font-mono">
+          <div>Inflows: <span class="text-emerald-300">${formatCurrency(proj.totalInflows, true)}</span></div>
+          <div>Outflows: <span class="text-rose-300">-${formatCurrency(proj.totalOutflows)}</span></div>
+        </div>
       </div>
+      ${customFormHtml}
     `;
   }
 
@@ -209,10 +454,20 @@ export function renderProjectorTab(state) {
                     </p>
                   </div>
                 </div>
-                <label class="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium px-3.5 py-2 rounded-lg cursor-pointer transition shrink-0 select-none">
-                  <input type="checkbox" data-initiate-cit="${idx}" class="w-3.5 h-3.5 rounded accent-white cursor-pointer" />
-                  <span>Initiated ${formatCurrency(ev.totalNeeded)} transfer</span>
-                </label>
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                  <div class="inline-flex items-center bg-slate-950 border border-indigo-400/40 rounded-lg px-2 py-1">
+                    <span class="text-xs text-slate-400 mr-1">$</span>
+                    <input type="number" step="0.01" min="1" value="${ev.totalNeeded.toFixed(2)}" data-cit-amount-input="${idx}" class="w-24 bg-transparent text-xs font-mono font-semibold text-white focus:outline-none text-right" aria-label="CIT Transfer Amount" />
+                  </div>
+                  <div class="inline-flex items-center gap-1">
+                    <button type="button" data-cit-round-idx="${idx}" data-cit-round-val="${(Math.ceil(ev.totalNeeded / 50) * 50).toFixed(2)}" class="text-[11px] font-mono px-2 py-1 rounded-md bg-slate-900 hover:bg-slate-800 text-indigo-200 border border-indigo-500/30 transition" title="Round up to nearest $50">↑$50</button>
+                    <button type="button" data-cit-round-idx="${idx}" data-cit-round-val="${(Math.ceil(ev.totalNeeded / 100) * 100).toFixed(2)}" class="text-[11px] font-mono px-2 py-1 rounded-md bg-slate-900 hover:bg-slate-800 text-indigo-200 border border-indigo-500/30 transition" title="Round up to nearest $100">↑$100</button>
+                  </div>
+                  <button type="button" data-log-cit="${idx}" class="inline-flex items-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg transition">
+                    <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                    <span>Log Transfer</span>
+                  </button>
+                </div>
               </div>
             </td>
           </tr>
@@ -1297,7 +1552,8 @@ export function renderHistoryModal(state, itemName) {
   `;
 }
 
-const GENERIC_FIXED_RE = /(security|insurance|mortgage|electric|gas|water|trash|hoa|student loan|annual fee|membership fee|renewal fee|google one)/i;
+const GENERIC_FIXED_RE = /\b(security|insurance|mortgage|electric|gas|water|trash|hoa|student loan|annual fee|membership fee|renewal fee|google one)\b/i;
+const MAJOR_ONETIME_RE = /\b(govee|one-time|one time project|home project)\b/i;
 
 export function computeSafeToSpend(state, monthKey) {
   const monthlyIncome = state.income.reduce(
@@ -1364,6 +1620,7 @@ export function computeSafeToSpend(state, monthKey) {
       itemsSummary: t.notes || '',
       source: 'Audit',
       sourceLink: '',
+      eventTag: t.eventTag || '',
       _receiptMatched: false
     });
   });
@@ -1404,6 +1661,7 @@ export function computeSafeToSpend(state, monthKey) {
       if (r.itemsSummary) existing.itemsSummary = r.itemsSummary;
       if (r.sourceLink) existing.sourceLink = r.sourceLink;
       if (r.source) existing.source = r.source;
+      if (r.eventTag && !existing.eventTag) existing.eventTag = r.eventTag;
     } else {
       merged.push({
         date: r.date,
@@ -1414,6 +1672,7 @@ export function computeSafeToSpend(state, monthKey) {
         itemsSummary: r.itemsSummary || '',
         source: r.source || 'Receipt',
         sourceLink: r.sourceLink || '',
+        eventTag: r.eventTag || '',
         _receiptMatched: true
       });
     }
@@ -1435,11 +1694,19 @@ export function computeSafeToSpend(state, monthKey) {
 
   const everyday = [];
   const excludedFixed = [];
+  const billTokens = (state.bills || []).map((b) => b.provider.split(/[(\s]/)[0].toLowerCase()).filter((w) => w.length >= 3);
   inMonth.forEach((tx) => {
-    const billTokens = (state.bills || []).map((b) => b.provider.split(/[(\s]/)[0].toLowerCase()).filter((w) => w.length >= 3);
     const mLow = tx.merchant.toLowerCase();
-    if (GENERIC_FIXED_RE.test(tx.merchant) || billTokens.some((tok) => mLow.includes(tok))) excludedFixed.push(tx);
-    else everyday.push(tx);
+    const tag = String(tx.eventTag || '').trim();
+    if (GENERIC_FIXED_RE.test(tx.merchant) || billTokens.some((tok) => mLow.includes(tok))) {
+      excludedFixed.push({ ...tx, excludeReason: 'Fixed / Annual' });
+    } else if (tag) {
+      excludedFixed.push({ ...tx, excludeReason: tag });
+    } else if (MAJOR_ONETIME_RE.test(tx.merchant) || MAJOR_ONETIME_RE.test(tx.itemsSummary || '')) {
+      excludedFixed.push({ ...tx, excludeReason: 'One-Time' });
+    } else {
+      everyday.push(tx);
+    }
   });
 
   const spent = everyday.reduce((s, t) => s + t.amount, 0);
@@ -1575,7 +1842,7 @@ export function renderSafeToSpendCard(state) {
     ? `
       <details class="mt-2 pt-2 border-t border-slate-800/70 text-xs">
         <summary class="cursor-pointer text-[11px] text-slate-400 hover:text-slate-200 select-none flex items-center justify-between">
-          <span>Auto-excluded fixed / sinking-fund charges (${sts.excludedFixed.length})</span>
+          <span>Auto-excluded fixed, trip &amp; one-time charges (${sts.excludedFixed.length})</span>
           <span class="font-mono">${formatCurrency(sts.excludedTotal)} excluded</span>
         </summary>
         <div class="mt-1.5 space-y-1">
@@ -1583,7 +1850,7 @@ export function renderSafeToSpendCard(state) {
             .map(
               (t) => `
             <div class="flex items-center justify-between gap-2 text-[11px] text-slate-400">
-              <span class="truncate"><span class="font-mono text-slate-500 mr-1.5">${escapeHtml(t.date)}</span>${escapeHtml(t.merchant)}</span>
+              <span class="truncate"><span class="font-mono text-slate-500 mr-1.5">${escapeHtml(t.date)}</span>${escapeHtml(t.merchant)}${t.excludeReason ? ` <span class="ml-1 px-1.5 py-0.5 rounded bg-slate-800/90 text-[10px] text-slate-300">${escapeHtml(t.excludeReason)}</span>` : ''}</span>
               <span class="font-mono shrink-0">${formatCurrency(t.amount)}</span>
             </div>`
             )
@@ -2197,121 +2464,145 @@ export function buildSyncDigest(syncLog, nowMs = Date.now(), maxAgeDays = 7) {
 
 export function renderSyncDigestBanner(state) {
   const box = document.getElementById('sync-digest-banner');
-  if (!box) return;
+  const modalBody = document.getElementById('sync-digest-modal-body');
+  const modalBadge = document.getElementById('sync-modal-range-badge');
+  const modalMarkBtn = document.getElementById('btn-modal-mark-sync-read');
 
   const digest = buildSyncDigest(state.syncLog);
-  if (!digest.all.length) {
-    box.classList.add('hidden');
-    box.innerHTML = '';
-    return;
-  }
 
-  box.classList.remove('hidden');
-
-  const historyDrawerHtml = state.showSyncHistory
-    ? `
-      <div class="mt-2 pt-2.5 border-t border-slate-800/80 divide-y divide-slate-800/60 max-h-64 overflow-y-auto text-xs">
-        ${digest.recentHistory
-          .map((e) => {
-            const isRead = /^read$/i.test(e.status);
-            return `
-              <div class="py-2 space-y-0.5">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                  <div class="flex items-center gap-2">
-                    <span class="font-mono text-[11px] text-slate-400">${escapeHtml(e.periodLabel || e.timestamp)}</span>
-                    <span class="font-medium text-white">${escapeHtml(e.headline || 'Sync check')}</span>
-                  </div>
-                  <span class="text-[10px] px-1.5 py-0.5 rounded ${isRead ? 'bg-slate-800 text-slate-400' : 'bg-sky-500/15 text-sky-300 border border-sky-500/30'}">${isRead ? 'Read' : 'Unread'}</span>
-                </div>
-                ${e.highlights ? `<p class="text-[11px] text-slate-400">${escapeHtml(e.highlights.replace(/\s*\|\s*/g, ' · '))}</p>` : ''}
-              </div>`;
-          })
-          .join('')}
-      </div>`
-    : '';
-
-  // Caught-up state: quiet single-line bar with optional history peek
-  if (!digest.unreadInWindow.length) {
-    box.className = 'bg-slate-900 border border-slate-800 rounded-xl px-4 py-3 space-y-2';
-    box.innerHTML = `
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2 text-xs text-slate-400">
-          <span class="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-emerald-500/15 text-emerald-300">
+  // 1. Main screen: sleek 1-line pill ONLY when unread syncs exist (zero clutter when caught up!)
+  if (box) {
+    if (!digest.unreadInWindow.length) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+    } else {
+      const count = digest.highlights.length || digest.unreadInWindow.length;
+      const label = digest.highlights.length
+        ? `${count} new update${count === 1 ? '' : 's'}`
+        : `${digest.unreadInWindow.length} sync check${digest.unreadInWindow.length === 1 ? '' : 's'} (all quiet)`;
+      box.className = 'bg-slate-900 border border-sky-500/35 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2 fade-in';
+      box.classList.remove('hidden');
+      box.innerHTML = `
+        <button id="btn-open-sync-digest-pill" type="button" class="flex items-center gap-2.5 min-w-0 text-left flex-1 group">
+          <span class="relative inline-flex items-center justify-center w-7 h-7 rounded-lg bg-sky-500/15 text-sky-300 shrink-0">
             <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+            <span class="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-sky-400"></span>
           </span>
-          <span class="text-slate-200 font-medium">Sync digest caught up</span>
-          <span>· Last check ${escapeHtml(digest.latest?.periodLabel || digest.latest?.timestamp || '')}</span>
-        </div>
-        <button id="btn-toggle-sync-history" type="button" class="text-xs font-medium text-indigo-400 hover:text-indigo-300 transition">
-          ${state.showSyncHistory ? 'Hide recent log' : `View recent (${digest.recentHistory.length})`}
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-semibold text-white group-hover:text-sky-200 transition truncate">${escapeHtml(label)}</span>
+              <span class="hidden sm:inline text-[11px] text-slate-400 truncate">· ${escapeHtml(digest.rangeLabel)}</span>
+            </div>
+            ${digest.highlights[0] ? `<p class="text-[11px] text-slate-400 truncate">${escapeHtml(digest.highlights[0].text)}</p>` : ''}
+          </div>
         </button>
-      </div>
-      ${historyDrawerHtml}
-    `;
-    return;
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button id="btn-open-sync-digest" type="button" class="text-xs font-medium text-sky-300 hover:text-white bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 px-2.5 py-1 rounded-lg transition">View</button>
+          <button id="btn-mark-sync-read" type="button" class="p-1.5 rounded-lg bg-slate-800 hover:bg-sky-600 text-slate-300 hover:text-white transition" title="Mark all as read">
+            <i data-lucide="check-check" class="w-3.5 h-3.5"></i>
+          </button>
+        </div>
+      `;
+    }
   }
 
-  // Unread rolled-up digest state (up to 7 days)
-  box.className = 'bg-slate-900 border border-sky-500/35 rounded-xl p-4 space-y-3 fade-in';
-  const highlightsHtml = digest.highlights.length
-    ? `
-      <ul class="space-y-1.5 text-xs text-slate-200">
-        ${digest.highlights
-          .map(
-            (h) => `
-          <li class="flex items-start gap-2">
-            <span class="shrink-0 mt-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 border border-slate-700/80">${escapeHtml(h.period)}</span>
-            <span class="leading-relaxed">${escapeHtml(h.text)}</span>
-          </li>`
-          )
-          .join('')}
-      </ul>`
-    : `<p class="text-xs text-slate-300">All quiet across ${digest.unreadInWindow.length} sync${digest.unreadInWindow.length === 1 ? '' : 's'} — no new bills, receipts, or card statement changes.</p>`;
+  // 2. Sync Digest Modal body (full grouped details + recent history)
+  if (modalBadge) {
+    modalBadge.textContent = digest.unreadInWindow.length
+      ? digest.rangeLabel
+      : digest.latest
+        ? `Caught up · ${digest.latest.periodLabel || digest.latest.timestamp}`
+        : 'No syncs yet';
+  }
+  if (modalMarkBtn) {
+    modalMarkBtn.classList.toggle('hidden', !digest.unreadInWindow.length);
+  }
+  if (!modalBody) return;
+
+  if (!digest.all.length) {
+    modalBody.innerHTML = '<p class="text-xs text-slate-400 py-4 text-center">No automated sync logs found yet.</p>';
+    return;
+  }
 
   const snapshotHtml =
     digest.latest?.cashFlowNote || digest.latest?.safeToSpendNote
       ? `
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2 border-t border-slate-800/80 text-[11px]">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
           ${
             digest.latest.cashFlowNote
-              ? `<div class="bg-slate-950/70 border border-slate-800/80 rounded-lg px-3 py-2">
-                   <span class="text-slate-400 font-medium">Cash Flow: </span>
-                   <span class="text-slate-200">${escapeHtml(digest.latest.cashFlowNote)}</span>
+              ? `<div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
+                   <p class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Latest Cash Flow Note</p>
+                   <p class="text-slate-200 leading-relaxed">${escapeHtml(digest.latest.cashFlowNote)}</p>
                  </div>`
               : ''
           }
           ${
             digest.latest.safeToSpendNote
-              ? `<div class="bg-slate-950/70 border border-slate-800/80 rounded-lg px-3 py-2">
-                   <span class="text-slate-400 font-medium">Safe-to-Spend: </span>
-                   <span class="text-emerald-300">${escapeHtml(digest.latest.safeToSpendNote)}</span>
+              ? `<div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3">
+                   <p class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold mb-1">Safe-to-Spend Note</p>
+                   <p class="text-emerald-300 leading-relaxed">${escapeHtml(digest.latest.safeToSpendNote)}</p>
                  </div>`
               : ''
           }
         </div>`
       : '';
 
-  box.innerHTML = `
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <div class="flex flex-wrap items-center gap-2">
-        <span class="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-sky-500/20 text-sky-300">
-          <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
-        </span>
-        <h2 class="text-xs sm:text-sm font-semibold text-white">Sync Digest</h2>
-        <span class="text-[11px] px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-200 border border-sky-500/30 font-medium">${escapeHtml(digest.rangeLabel)}</span>
-      </div>
-      <div class="flex items-center gap-2">
-        <button id="btn-toggle-sync-history" type="button" class="text-xs font-medium text-slate-400 hover:text-white transition">
-          ${state.showSyncHistory ? 'Hide log' : 'History'}
+  const unreadSectionHtml = digest.unreadInWindow.length
+    ? `
+      <div class="space-y-2">
+        <p class="text-[11px] uppercase tracking-wider font-semibold text-sky-300">Unread Highlights (${digest.highlights.length})</p>
+        ${
+          digest.highlights.length
+            ? `<ul class="space-y-2 text-xs text-slate-200">
+                ${digest.highlights
+                  .map(
+                    (h) => `
+                  <li class="flex items-start gap-2 bg-slate-950/60 border border-slate-800/80 rounded-lg p-2.5">
+                    <span class="shrink-0 mt-0.5 text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 border border-slate-700/80">${escapeHtml(h.period)}</span>
+                    <span class="leading-relaxed">${escapeHtml(h.text)}</span>
+                  </li>`
+                  )
+                  .join('')}
+              </ul>`
+            : `<p class="text-xs text-slate-300">All quiet across ${digest.unreadInWindow.length} recent syncs.</p>`
+        }
+      </div>`
+    : `<div class="flex items-center gap-2 text-xs text-emerald-300 bg-emerald-950/30 border border-emerald-800/50 rounded-xl p-3">
+         <i data-lucide="check-circle-2" class="w-4 h-4 shrink-0"></i>
+         <span>You're all caught up on automated syncs.</span>
+       </div>`;
+
+  const historyHtml = `
+    <div class="space-y-2 pt-2 border-t border-slate-800">
+      <div class="flex items-center justify-between">
+        <p class="text-[11px] uppercase tracking-wider font-semibold text-slate-400">Recent Sync Log (${digest.recentHistory.length})</p>
+        <button id="btn-toggle-sync-history" type="button" class="text-xs font-medium text-indigo-400 hover:text-indigo-300 transition">
+          ${state.showSyncHistory ? 'Hide log' : 'Show log'}
         </button>
-        <button id="btn-mark-sync-read" type="button" class="inline-flex items-center gap-1.5 text-xs font-medium bg-sky-600 hover:bg-sky-500 text-white px-3 py-1.5 rounded-lg transition">
-          <i data-lucide="check-check" class="w-3.5 h-3.5"></i>
-          <span>Mark as read</span>
-        </button>
       </div>
-    </div>
-    ${highlightsHtml}
-    ${snapshotHtml}
-    ${historyDrawerHtml}
-  `;
+      ${
+        state.showSyncHistory
+          ? `<div class="divide-y divide-slate-800/70 max-h-60 overflow-y-auto text-xs">
+              ${digest.recentHistory
+                .map((e) => {
+                  const isRead = /^read$/i.test(e.status);
+                  return `
+                    <div class="py-2 space-y-0.5">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                          <span class="font-mono text-[11px] text-slate-400">${escapeHtml(e.periodLabel || e.timestamp)}</span>
+                          <span class="font-medium text-white">${escapeHtml(e.headline || 'Sync check')}</span>
+                        </div>
+                        <span class="text-[10px] px-1.5 py-0.5 rounded ${isRead ? 'bg-slate-800 text-slate-400' : 'bg-sky-500/15 text-sky-300 border border-sky-500/30'}">${isRead ? 'Read' : 'Unread'}</span>
+                      </div>
+                      ${e.highlights ? `<p class="text-[11px] text-slate-400">${escapeHtml(e.highlights.replace(/\s*\|\s*/g, ' · '))}</p>` : ''}
+                    </div>`;
+                })
+                .join('')}
+            </div>`
+          : ''
+      }
+    </div>`;
+
+  modalBody.innerHTML = `${snapshotHtml}${unreadSectionHtml}${historyHtml}`;
 }

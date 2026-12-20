@@ -1,4 +1,4 @@
-import { SHEET_RANGES } from './config.js?v=20261205a';
+import { SHEET_RANGES, MOM_SHEET_RANGES } from './config.js?v=20261218c';
 
 function parseNum(val) {
   const cleaned = String(val ?? '').replace(/[^0-9.-]/g, '');
@@ -100,7 +100,28 @@ export async function fetchAllSheetData(spreadsheetId, token, onUnauthorized) {
     receipts: parseReceipts(vr[11]?.values || []),
     cardVault: parseCardVault(vr[12]?.values || []),
     checkingLedger: parseCheckingLedger(vr[13]?.values || []),
-    syncLog: parseSyncLog(vr[14]?.values || [])
+    syncLog: parseSyncLog(vr[14]?.values || []),
+    retirementPortfolio: parseRetirementPortfolio(vr[15]?.values || [])
+  };
+}
+
+export async function fetchMomSheetData(spreadsheetId, token, onUnauthorized) {
+  const query = MOM_SHEET_RANGES.map((r) => 'ranges=' + encodeURIComponent(r)).join('&');
+  const url =
+    'https://sheets.googleapis.com/v4/spreadsheets/' +
+    encodeURIComponent(spreadsheetId) +
+    '/values:batchGet?' +
+    query +
+    '&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING';
+
+  const data = await sheetsFetch(url, token, {}, onUnauthorized);
+  const vr = data.valueRanges || [];
+
+  return {
+    momSummary: parseMomSummary(vr[0]?.values || []),
+    momBillsLedger: parseMomBillsLedger(vr[1]?.values || []),
+    momRentBreakdown: parseMomRentBreakdown(vr[2]?.values || []),
+    momVettingLog: parseMomVettingLog(vr[3]?.values || [])
   };
 }
 
@@ -165,22 +186,27 @@ function parseBills(rows) {
 
 function parseCards(rows) {
   return rows
-    .map((r, idx) => ({
-      row: idx + 2,
-      name: String(r[0] ?? '').trim(),
-      last4: String(r[1] ?? '').trim(),
-      issuer: String(r[2] ?? '').trim(),
-      isZeroApr: parseBool(r[3]),
-      currentBalance: parseNum(r[4]),
-      promoExpires: parseSheetDate(r[5]),
-      dueDay: parseInt(r[6], 10) || null,
-      autopayRule: String(r[7] ?? '').trim(),
-      nextAutopayAmount: parseNum(r[8]),
-      lastDraftDate: parseSheetDate(r[9]),
-      hitsChecking: parseBool(r[10]),
-      status: String(r[11] ?? '').trim(),
-      notes: String(r[12] ?? '').trim()
-    }))
+    .map((r, idx) => {
+      const closeDayRaw = parseInt(r[13], 10);
+      return {
+        row: idx + 2,
+        name: String(r[0] ?? '').trim(),
+        last4: String(r[1] ?? '').trim(),
+        issuer: String(r[2] ?? '').trim(),
+        isZeroApr: parseBool(r[3]),
+        currentBalance: parseNum(r[4]),
+        promoExpires: parseSheetDate(r[5]),
+        dueDay: parseInt(r[6], 10) || null,
+        autopayRule: String(r[7] ?? '').trim(),
+        nextAutopayAmount: parseNum(r[8]),
+        lastDraftDate: parseSheetDate(r[9]),
+        hitsChecking: parseBool(r[10]),
+        status: String(r[11] ?? '').trim(),
+        notes: String(r[12] ?? '').trim(),
+        statementCloseDay: Number.isFinite(closeDayRaw) && closeDayRaw >= 1 && closeDayRaw <= 31 ? closeDayRaw : null,
+        planMonthlyInstallment: parseNum(r[14])
+      };
+    })
     .filter((c) => c.name);
 }
 
@@ -307,7 +333,8 @@ function parseTransactionsAudit(rows) {
       bestRate: formatRewardRate(r[7]),
       status: String(r[8] ?? '').trim(),
       estMissedValue: parseNum(r[9]),
-      notes: String(r[10] ?? '').trim()
+      notes: String(r[10] ?? '').trim(),
+      eventTag: String(r[11] ?? '').trim()
     }))
     .filter((t) => t.date && t.merchant);
 }
@@ -349,7 +376,8 @@ function parseReceipts(rows) {
       paymentMethod: String(r[4] ?? '').trim(),
       itemsSummary: String(r[5] ?? '').trim(),
       source: String(r[6] ?? '').trim(),
-      sourceLink: String(r[7] ?? '').trim()
+      sourceLink: String(r[7] ?? '').trim(),
+      eventTag: String(r[8] ?? '').trim()
     }))
     .filter((rc) => rc.date && rc.merchant && rc.total > 0);
 }
@@ -410,4 +438,126 @@ function parseSyncLog(rows) {
       readAt: parseSheetTimestamp(r[7])
     }))
     .filter((s) => s.timestamp && (s.headline || s.highlights));
+}
+
+// =============================================================================
+// CHARLOTTE'S STANDALONE WORKBOOK PARSERS (ISOLATED CAD DATA)
+// =============================================================================
+
+function inferMomTaxCategory(provider, category, explicitVal) {
+  const clean = String(explicitVal ?? '').trim();
+  if (clean) return clean;
+  const hay = `${provider} ${category}`.toLowerCase();
+  if (hay.includes('pharmacy') || hay.includes('white')) return 'Medical — Pharmacy';
+  if (hay.includes('home care') || hay.includes('saskatchewan health')) return 'Medical — Home Care';
+  if (hay.includes('ambulance') || hay.includes('crestvue')) return 'Medical — Ambulance';
+  if (hay.includes('rent') || hay.includes('franklin') || hay.includes('retirement')) return 'Retirement Residence';
+  return 'Non-Deductible';
+}
+
+function parseMomSummary(rows) {
+  return rows
+    .map((r, idx) => ({
+      row: idx + 2,
+      provider: String(r[0] ?? '').trim(),
+      category: String(r[1] ?? '').trim(),
+      currency: String(r[2] ?? 'CAD').trim() || 'CAD',
+      accountAndContact: String(r[3] ?? '').trim(),
+      totalBilledCad: parseNum(r[4]),
+      totalPaidCad: parseNum(r[5]),
+      balanceDueCad: parseNum(r[6]),
+      latestStatementDate: parseSheetDate(r[7]),
+      paymentMethod: String(r[8] ?? '').trim(),
+      statusNotes: String(r[9] ?? '').trim()
+    }))
+    .filter((p) => p.provider && p.provider.toUpperCase() !== 'TOTAL');
+}
+
+function parseMomBillsLedger(rows) {
+  return rows
+    .map((r, idx) => {
+      const provider = String(r[0] ?? '').trim();
+      const category = String(r[1] ?? '').trim();
+      return {
+        row: idx + 2,
+        provider,
+        category,
+        accountOrRef: String(r[2] ?? '').trim(),
+        billingPeriod: String(r[3] ?? '').trim(),
+        statementDate: parseSheetDate(r[4]),
+        billedCad: parseNum(r[5]),
+        paymentDate: parseSheetDate(r[6]),
+        paidCad: parseNum(r[7]),
+        balanceCad: parseNum(r[8]),
+        status: String(r[9] ?? '').trim(),
+        notes: String(r[10] ?? '').trim(),
+        source: String(r[11] ?? '').trim(),
+        taxCategory: inferMomTaxCategory(provider, category, r[12])
+      };
+    })
+    .filter((b) => b.provider && b.provider.toUpperCase() !== 'TOTAL');
+}
+
+function parseMomRentBreakdown(rows) {
+  return rows
+    .map((r, idx) => ({
+      row: idx + 2,
+      billingMonth: String(r[0] ?? '').trim(),
+      statementDate: parseSheetDate(r[1]),
+      baseRentCad: parseNum(r[2]),
+      extraChargeCategory: String(r[3] ?? '').trim(),
+      extraChargeDescription: String(r[4] ?? '').trim(),
+      extraChargeCad: parseNum(r[5]),
+      creditsAdjustmentsCad: parseNum(r[6]),
+      salesTaxCad: parseNum(r[7]),
+      totalBilledCad: parseNum(r[8]),
+      paymentDate: parseSheetDate(r[9]),
+      paidCad: parseNum(r[10]),
+      balanceCad: parseNum(r[11]),
+      status: String(r[12] ?? '').trim(),
+      source: String(r[13] ?? '').trim()
+    }))
+    .filter((x) => x.billingMonth && x.billingMonth.toUpperCase() !== 'TOTAL');
+}
+
+function parseMomVettingLog(rows) {
+  return rows
+    .map((r, idx) => ({
+      row: idx + 2,
+      date: parseSheetDate(r[0]),
+      senderName: String(r[1] ?? '').trim(),
+      senderEmail: String(r[2] ?? '').trim(),
+      subject: String(r[3] ?? '').trim(),
+      riskLevel: String(r[4] ?? '').trim(),
+      redFlags: String(r[5] ?? '').trim(),
+      recommendedAction: String(r[6] ?? '').trim(),
+      sourceLink: String(r[7] ?? '').trim()
+    }))
+    .filter((v) => v.date || v.subject);
+}
+
+function parseRetirementPortfolio(rows) {
+  return rows
+    .map((r, idx) => {
+      const shares = parseNum(r[5]);
+      const price = parseNum(r[6]);
+      const rawBal = r[7] !== '' && r[7] !== undefined && r[7] !== null ? parseNum(r[7]) : shares * price;
+      const rawTarget = parseNum(r[8]);
+      const targetPct = rawTarget > 1 ? rawTarget / 100 : rawTarget;
+      return {
+        row: idx + 2,
+        account: String(r[0] ?? '').trim(),
+        ticker: String(r[1] ?? '').trim().toUpperCase(),
+        name: String(r[2] ?? '').trim(),
+        bucket: String(r[3] ?? '').trim(),
+        tier: String(r[4] ?? '').trim(),
+        shares,
+        price,
+        currentBalance: rawBal > 0 ? rawBal : shares * price,
+        targetPct,
+        floorAmount: parseNum(r[9]),
+        notes: String(r[10] ?? '').trim()
+      };
+    })
+    .filter((h) => h.ticker && h.ticker !== 'TOTAL');
 }
