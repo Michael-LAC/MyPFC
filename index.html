@@ -19,7 +19,7 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <link rel="stylesheet" href="./css/styles.css?v=20261218c" />
+  <link rel="stylesheet" href="./css/styles.css?v=20261220a" />
   <style>
     #vacation-shell.vacation-shell-light { background-color: #f4f7f6 !important; color: #0f172a !important; }
     #vacation-shell.vacation-shell-light header { background-color: rgba(255,255,255,0.95) !important; border-color: rgba(15,23,42,0.1) !important; }
@@ -171,6 +171,10 @@
           </button>
           <button data-tab="mortgage" type="button" class="tab-btn relative whitespace-nowrap inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 border-transparent text-slate-400 hover:text-slate-200 transition">
             <span>Mortgage</span>
+          </button>
+          <button data-tab="watch" type="button" class="tab-btn relative whitespace-nowrap inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 border-transparent text-rose-300/90 hover:text-rose-200 transition">
+            <span>Watch &amp; Links</span>
+            <span data-tab-dot="watch" class="hidden w-2 h-2 rounded-full bg-rose-400"></span>
           </button>
           <button data-tab="mom" type="button" class="tab-btn relative whitespace-nowrap inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 border-transparent text-teal-300/90 hover:text-teal-200 transition ml-auto">
             <span>Charlotte</span>
@@ -561,6 +565,11 @@
       <section id="panel-mom" class="hidden space-y-5">
         <div id="mom-panel-root" class="space-y-5"></div>
       </section>
+
+      <!-- TAB 9: WATCH & LINKS (ANTHONY'S SHARED VIDEOS & GIFT IDEAS) -->
+      <section id="panel-watch" class="hidden space-y-4">
+        <div id="watch-panel-root" class="space-y-4"></div>
+      </section>
     </div>
   </div>
 
@@ -911,6 +920,18 @@
             <p class="text-[10px] text-slate-400 truncate">Isolated CAD sheet</p>
           </div>
         </button>
+        <button type="button" data-more-tab="watch" class="col-span-2 flex items-center justify-between gap-2.5 p-3 rounded-xl bg-slate-950/80 hover:bg-slate-800 border border-rose-500/30 text-left transition">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-8 h-8 rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30 flex items-center justify-center shrink-0">
+              <i data-lucide="play-circle" class="w-4 h-4"></i>
+            </span>
+            <div class="min-w-0">
+              <p class="text-xs font-semibold text-rose-200">Watch &amp; Links</p>
+              <p class="text-[10px] text-slate-400 truncate">Anthony's YouTube queue, reels &amp; gift ideas</p>
+            </div>
+          </div>
+          <span id="more-watch-badge" class="hidden shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-200 border border-rose-500/40"></span>
+        </button>
       </div>
 
       <div class="pt-2 border-t border-slate-800 space-y-2">
@@ -995,6 +1016,6 @@
   <!-- Toast -->
   <div id="toast" class="hidden fixed bottom-5 right-5 z-50 max-w-sm bg-slate-800 border border-slate-700 text-slate-100 text-xs font-medium px-4 py-3 rounded-xl shadow-xl fade-in"></div>
 
-  <script type="module" src="./js/app.js?v=20261218c"></script>
+  <script type="module" src="./js/app.js?v=20261220b"></script>
 </body>
 </html>

@@ -3,6 +3,7 @@ export const DEFAULT_CONFIG = {
   SPREADSHEET_ID: '1msYZtDkgZuctMRgWyLpV9kxA0ovYfcZnW7Ux2vtR8HI',
   VACATION_SPREADSHEET_ID: '1-9WpnAUiWaoj6QIxDdW56fDQbRpEYfxQ1pwE4hQxtMY',
   MOM_SPREADSHEET_ID: '1lAVqvLaJQ33WenJsb8TXrAB8sV4yHu1ifwgwdHqgOfo',
+  ANTHONY_SPREADSHEET_ID: '1rTS8yjCMOMDht_0ztmJac7AIk4mpyXgmSlnmoj8U-BA',
   ALLOWED_EMAIL_HASH: '6f36593b758e77001e3d42b5c56d9214c1f80747f59f0a42795bd459e45f5c8c',
   AUTHORIZED_USERS: [
     {
@@ -46,6 +47,13 @@ export const MOM_SHEET_RANGES = [
   'Mom_Bills_Ledger!A2:M500',
   'Mom_Rent_Breakdown!A2:N100',
   'Email_Vetting_Log!A2:H100'
+];
+
+export const ANTHONY_SHEET_RANGES = [
+  "'Fun Watch Queue'!B1:M1500",
+  "'Cleaned Links Archive'!B1:M2600",
+  "'Shared Links Index'!B1:M600",
+  "'Sync_Log'!B1:I200"
 ];
 
 export const BUCKET_DEFS = [

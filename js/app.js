@@ -1,4 +1,4 @@
-import { loadConfig } from './config.js?v=20261218c';
+import { loadConfig } from './config.js?v=20261220a';
 import {
   requestGoogleToken,
   verifyAuthorizedUser,
@@ -8,8 +8,23 @@ import {
   clearAuthSession,
   getLastAuthEmail
 } from './auth.js?v=20261218c';
-import { fetchAllSheetData, fetchMomSheetData, batchUpdateCells, appendRow } from './sheets.js?v=20261218c';
-import { renderRetirementTab, computeRetirementModel, isLiveEtfHolding } from './retirement.js?v=20261218c';
+import {
+  fetchAllSheetData,
+  fetchMomSheetData,
+  fetchAnthonySheetData,
+  markAnthonyWatchItem,
+  promoteWatchItemToLinksArchive,
+  batchUpdateCells,
+  appendRow
+} from './sheets.js?v=20261220a';
+import {
+  renderWatchLinksTab,
+  destroyYouTubePlayer,
+  markAnthonySyncSeen,
+  getNextUnwatchedYouTubeItem,
+  getFilteredYouTubeQueue
+} from './watch-links.js?v=20261220a';
+import { renderRetirementTab, computeRetirementModel, isLiveEtfHolding } from './retirement.js?v=20261220b';
 import {
   groupBillsIntoBuckets,
   renderKpis,
@@ -28,7 +43,7 @@ import {
   renderVaultTab,
   renderTabNotificationDots,
   refreshIcons
-} from './ui.js?v=20261218c';
+} from './ui.js?v=20261220b';
 import { renderCardsOverviewAndTables } from './cards-view.js?v=20261218c';
 import {
   renderMomTab,
@@ -107,7 +122,28 @@ const state = {
   retirementSweepAmount: null,
   retirementSweepMode: 'internal',
   retirementEditTarget: null,
-  showCustomCitForm: false
+  showCustomCitForm: false,
+  anthonyLoaded: false,
+  anthonyLoading: false,
+  anthonyError: '',
+  anthonyLastSynced: '',
+  watchQueue: [],
+  cleanedLinks: [],
+  sharedLinks: [],
+  anthonySyncLog: [],
+  watchSubView: 'youtube',
+  watchYtFilter: 'all',
+  watchShowWatched: false,
+  watchAutoAdvance: true,
+  watchActiveVideoRow: null,
+  watchSocialFilter: 'all',
+  watchShowWatchedSocial: false,
+  watchLinksSource: 'cleaned',
+  watchLinksQuery: '',
+  watchLinksCategory: 'all',
+  watchLinksIntent: 'all',
+  watchLinksStatus: 'all',
+  watchLinksSort: 'mentions'
 };
 
 function showToast(msg, isError = false) {
@@ -150,6 +186,7 @@ function renderAll() {
   renderRetirementTab(state);
   renderTabNotificationDots(state);
   if (state.activeTab === 'mom') renderMomTab(state);
+  if (state.activeTab === 'watch') renderWatchLinksTab(state, getWatchCallbacks(), { preservePlayer: true });
   
 // =============================================================================
 // ENCRYPTED CARD VAULT HANDLERS
@@ -466,6 +503,9 @@ async function syncFromSheets() {
     const now = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     document.getElementById('kpi-sync-time').textContent = 'Synced ' + now;
     showToast('Synced live data from Google Sheets.');
+    if (!state.anthonyLoading && state.config.ANTHONY_SPREADSHEET_ID) {
+      syncAnthonyFromSheets({ silent: true });
+    }
   } catch (err) {
     showToast(err.message || 'Failed to sync from Google Sheets.', true);
   } finally {
@@ -500,6 +540,143 @@ async function syncMomFromSheets() {
     state.momLoading = false;
     renderMomTab(state);
     refreshIcons();
+  }
+}
+
+function getWatchCallbacks() {
+  return {
+    onAutoMarkWatched: (item) => {
+      handleMarkWatchItem(item.row, 'Watched', { advance: false, silent: false });
+    },
+    onAutoAdvance: (item) => {
+      const next = getNextUnwatchedYouTubeItem(state, item.row);
+      if (next) {
+        state.watchActiveVideoRow = next.row;
+        renderWatchLinksTab(state, getWatchCallbacks(), { preservePlayer: true });
+        refreshIcons();
+      }
+    }
+  };
+}
+
+async function syncAnthonyFromSheets({ silent = false } = {}) {
+  if (!state.accessToken || !state.config.ANTHONY_SPREADSHEET_ID) return;
+  state.anthonyLoading = true;
+  state.anthonyError = '';
+  if (!silent && state.activeTab === 'watch') {
+    renderWatchLinksTab(state, getWatchCallbacks());
+    refreshIcons();
+  }
+  try {
+    const parsed = await fetchAnthonySheetData(
+      state.config.ANTHONY_SPREADSHEET_ID,
+      state.accessToken,
+      handleSignOut
+    );
+    state.watchQueue = parsed.watchQueue;
+    state.cleanedLinks = parsed.cleanedLinks;
+    state.sharedLinks = parsed.sharedLinks;
+    state.anthonySyncLog = parsed.anthonySyncLog;
+    state.anthonyLoaded = true;
+    const now = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    state.anthonyLastSynced = 'Synced ' + now;
+    if (state.activeTab === 'watch') {
+      markAnthonySyncSeen(state);
+      renderWatchLinksTab(state, getWatchCallbacks(), { preservePlayer: true });
+    }
+    renderTabNotificationDots(state);
+    refreshIcons();
+    if (!silent) showToast("Synced Anthony's Watch Queue & Shared Links.");
+  } catch (err) {
+    state.anthonyError = err.message || "Failed to load Anthony's Watch & Links Sheet.";
+    if (!silent) showToast(state.anthonyError, true);
+    if (state.activeTab === 'watch') {
+      renderWatchLinksTab(state, getWatchCallbacks());
+      refreshIcons();
+    }
+  } finally {
+    state.anthonyLoading = false;
+  }
+}
+
+async function handleMarkWatchItem(rowNumber, nextStatus, { advance = false, silent = false } = {}) {
+  const item = (state.watchQueue || []).find((q) => q.row === rowNumber);
+  if (!item) return;
+  const isWatched = /^watched$/i.test(nextStatus);
+  const todayIso = isWatched ? new Date().toISOString().slice(0, 10) : '';
+
+  const prevStatus = item.watchedStatus;
+  const prevIsWatched = item.isWatched;
+  const prevDateWatched = item.dateWatched;
+
+  item.watchedStatus = nextStatus;
+  item.isWatched = isWatched;
+  item.dateWatched = todayIso;
+
+  if (advance && item.isYouTube) {
+    const next = getNextUnwatchedYouTubeItem(state, rowNumber);
+    state.watchActiveVideoRow = next ? next.row : null;
+  }
+
+  renderWatchLinksTab(state, getWatchCallbacks(), { preservePlayer: true });
+  renderTabNotificationDots(state);
+  refreshIcons();
+
+  try {
+    await markAnthonyWatchItem(
+      state.config.ANTHONY_SPREADSHEET_ID,
+      state.accessToken,
+      rowNumber,
+      nextStatus,
+      todayIso,
+      handleSignOut
+    );
+    if (!silent) {
+      showToast(isWatched ? `Marked watched: ${item.title.slice(0, 42)}` : 'Marked as Unwatched.');
+    }
+  } catch (err) {
+    item.watchedStatus = prevStatus;
+    item.isWatched = prevIsWatched;
+    item.dateWatched = prevDateWatched;
+    renderWatchLinksTab(state, getWatchCallbacks(), { preservePlayer: true });
+    renderTabNotificationDots(state);
+    refreshIcons();
+    showToast(err.message || 'Failed to update Watch Queue in Google Sheets.', true);
+  }
+}
+
+async function handlePromoteWatchItem(rowNumber) {
+  const item = (state.watchQueue || []).find((q) => q.row === rowNumber);
+  if (!item) return;
+  try {
+    await promoteWatchItemToLinksArchive(
+      state.config.ANTHONY_SPREADSHEET_ID,
+      state.accessToken,
+      item,
+      handleSignOut
+    );
+    state.cleanedLinks.unshift({
+      row: (state.cleanedLinks.length || 0) + 10,
+      dateLogged: new Date().toISOString().slice(0, 10),
+      actionable: 'Yes',
+      category: 'Video / Inspiration',
+      subTag: item.mediaType || item.platform || 'YouTube',
+      intent: 'Inspo / Just Sharing',
+      title: item.title,
+      url: item.url,
+      sender: 'Anthony',
+      mentionCount: item.mentionCount || 1,
+      status: 'Idea',
+      currentPrice: '',
+      targetPrice: '',
+      notes: '',
+      sourceTab: 'Cleaned Links Archive'
+    });
+    renderWatchLinksTab(state, getWatchCallbacks(), { preservePlayer: true });
+    refreshIcons();
+    showToast(`Promoted "${item.title.slice(0, 38)}" to Cleaned Links Archive.`);
+  } catch (err) {
+    showToast(err.message || 'Failed to promote item to Links Archive.', true);
   }
 }
 
@@ -772,12 +949,23 @@ function handleSignOut() {
   state.retirementPortfolio = [];
   state.retirementSweepAmount = null;
   state.retirementEditTarget = null;
+  destroyYouTubePlayer();
+  state.anthonyLoaded = false;
+  state.anthonyLoading = false;
+  state.anthonyError = '';
+  state.anthonyLastSynced = '';
+  state.watchQueue = [];
+  state.cleanedLinks = [];
+  state.sharedLinks = [];
+  state.anthonySyncLog = [];
+  state.watchActiveVideoRow = null;
 
   [
     'projector-tbody',
     'cards-summary-strip',
     'card-activity-panel',
     'mom-panel-root',
+    'watch-panel-root',
     'retirement-panel-root',
     'safe-to-spend-card',
     'bills-buckets-container',
@@ -1017,21 +1205,27 @@ async function handleSaveQuickSpend(e) {
 
 
 function switchTab(tabName) {
+  const prevTab = state.activeTab;
   state.activeTab = tabName;
+  if (prevTab === 'watch' && tabName !== 'watch') {
+    destroyYouTubePlayer();
+  }
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     const active = btn.dataset.tab === tabName;
     const isMom = btn.dataset.tab === 'mom';
+    const isWatch = btn.dataset.tab === 'watch';
     btn.classList.toggle('border-teal-500', active && isMom);
-    btn.classList.toggle('border-indigo-500', active && !isMom);
+    btn.classList.toggle('border-rose-500', active && isWatch);
+    btn.classList.toggle('border-indigo-500', active && !isMom && !isWatch);
     btn.classList.toggle('text-white', active);
     btn.classList.toggle('border-transparent', !active);
-    if (!isMom) btn.classList.toggle('text-slate-400', !active);
+    if (!isMom && !isWatch) btn.classList.toggle('text-slate-400', !active);
   });
-  ['projector', 'bills', 'cards', 'rewards', 'vault', 'mortgage', 'retirement', 'mom'].forEach((name) => {
+  ['projector', 'bills', 'cards', 'rewards', 'vault', 'mortgage', 'retirement', 'mom', 'watch'].forEach((name) => {
     const el = document.getElementById('panel-' + name);
     if (el) el.classList.toggle('hidden', name !== tabName);
   });
-  const secondaryTabs = new Set(['rewards', 'vault', 'mortgage', 'mom']);
+  const secondaryTabs = new Set(['rewards', 'vault', 'mortgage', 'mom', 'watch']);
   document.querySelectorAll('.mobile-tab-btn').forEach((btn) => {
     const t = btn.dataset.mobileTab;
     const isActive = t ? t === tabName : secondaryTabs.has(tabName);
@@ -1043,6 +1237,16 @@ function switchTab(tabName) {
     refreshIcons();
     if (!state.momLoaded && !state.momLoading && state.accessToken) {
       syncMomFromSheets();
+    }
+  } else if (tabName === 'watch') {
+    if (state.anthonyLoaded) {
+      markAnthonySyncSeen(state);
+      renderTabNotificationDots(state);
+    }
+    renderWatchLinksTab(state, getWatchCallbacks());
+    refreshIcons();
+    if (!state.anthonyLoaded && !state.anthonyLoading && state.accessToken) {
+      syncAnthonyFromSheets({ silent: false });
     }
   }
 }
@@ -1616,7 +1820,10 @@ async function handleSaveRetirementEdit(e) {
       updates.push({ range: `Retirement_Portfolio!F${h.row}:G${h.row}`, values: [[bal, 1]] });
       if (isHorizons) {
         const floor = Math.max(0, parseFloat(document.getElementById('ret-input-floor').value) || 25000);
-        updates.push({ range: `Retirement_Portfolio!J${h.row}:K${h.row}`, values: [[floor, notes]] });
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const cleanedNotes = notes.replace(/\s*\[Updated\s+[^\]]+\]/gi, '').trim();
+        const stampedNotes = cleanedNotes ? `${cleanedNotes} [Updated ${todayIso}]` : `[Updated ${todayIso}]`;
+        updates.push({ range: `Retirement_Portfolio!J${h.row}:K${h.row}`, values: [[floor, stampedNotes]] });
       } else {
         updates.push({ range: `Retirement_Portfolio!K${h.row}`, values: [[notes]] });
       }
@@ -1652,7 +1859,7 @@ if (retRoot) {
     }
     if (e.target.closest('#btn-sweep-fill-all')) {
       const m = computeRetirementModel(state.retirementPortfolio);
-      state.retirementSweepAmount = m.defaultSweepAmount;
+      state.retirementSweepAmount = m.fullSafeSurplusPlusCash;
       renderRetirementTab(state);
       refreshIcons();
       return;
@@ -1869,6 +2076,185 @@ if (citBannerEl) {
       handleLogCustomCitTransfer(dt, amt, note).finally(() => {
         if (subBtn) subBtn.disabled = false;
       });
+    }
+  });
+}
+
+
+// =============================================================================
+// WATCH & LINKS TAB WIRING (ANTHONY'S SHARED VIDEOS & GIFT IDEAS)
+// =============================================================================
+
+const watchPanelRoot = document.getElementById('watch-panel-root');
+if (watchPanelRoot) {
+  watchPanelRoot.addEventListener('click', (e) => {
+    if (e.target.closest('#btn-anthony-sync')) {
+      syncAnthonyFromSheets({ silent: false });
+      return;
+    }
+
+    const subBtn = e.target.closest('[data-watch-subview]');
+    if (subBtn) {
+      const nextSub = subBtn.dataset.watchSubview || 'youtube';
+      if (state.watchSubView === 'youtube' && nextSub !== 'youtube') {
+        destroyYouTubePlayer();
+      }
+      state.watchSubView = nextSub;
+      renderWatchLinksTab(state, getWatchCallbacks());
+      refreshIcons();
+      return;
+    }
+
+    const ytFilterBtn = e.target.closest('[data-watch-yt-filter]');
+    if (ytFilterBtn) {
+      state.watchYtFilter = ytFilterBtn.dataset.watchYtFilter || 'all';
+      const list = getFilteredYouTubeQueue(state);
+      if (!list.some((x) => x.row === state.watchActiveVideoRow)) {
+        state.watchActiveVideoRow = list[0]?.row || null;
+      }
+      renderWatchLinksTab(state, getWatchCallbacks());
+      refreshIcons();
+      return;
+    }
+
+    const openAndMarkBtn = e.target.closest('[data-watch-open-and-mark]');
+    if (openAndMarkBtn) {
+      const row = parseInt(openAndMarkBtn.dataset.watchOpenAndMark, 10);
+      const url = openAndMarkBtn.dataset.watchUrl;
+      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+      const item = (state.watchQueue || []).find((q) => q.row === row);
+      if (item && !item.isWatched) {
+        handleMarkWatchItem(row, 'Watched', { advance: item.isYouTube && state.watchAutoAdvance });
+      }
+      return;
+    }
+
+    const markNextBtn = e.target.closest('[data-watch-mark-and-next]');
+    if (markNextBtn) {
+      const row = parseInt(markNextBtn.dataset.watchMarkAndNext, 10);
+      handleMarkWatchItem(row, 'Watched', { advance: true });
+      return;
+    }
+
+    const markBtn = e.target.closest('[data-watch-mark-row]');
+    if (markBtn) {
+      e.stopPropagation();
+      const row = parseInt(markBtn.dataset.watchMarkRow, 10);
+      const nextStatus = markBtn.dataset.watchNextStatus || 'Watched';
+      const isCurrent = row === state.watchActiveVideoRow && /^watched$/i.test(nextStatus) && !state.watchShowWatched;
+      handleMarkWatchItem(row, nextStatus, { advance: isCurrent });
+      return;
+    }
+
+    if (e.target.closest('[data-watch-skip]')) {
+      const list = getFilteredYouTubeQueue(state);
+      if (list.length > 1) {
+        const idx = list.findIndex((q) => q.row === state.watchActiveVideoRow);
+        const nextItem = list[(idx + 1) % list.length];
+        if (nextItem) {
+          state.watchActiveVideoRow = nextItem.row;
+          renderWatchLinksTab(state, getWatchCallbacks(), { preservePlayer: true });
+          refreshIcons();
+        }
+      }
+      return;
+    }
+
+    const promoteBtn = e.target.closest('[data-watch-promote]');
+    if (promoteBtn && !promoteBtn.disabled) {
+      promoteBtn.disabled = true;
+      handlePromoteWatchItem(parseInt(promoteBtn.dataset.watchPromote, 10));
+      return;
+    }
+
+    const selectRowEl = e.target.closest('[data-watch-select-row]');
+    if (selectRowEl) {
+      const row = parseInt(selectRowEl.dataset.watchSelectRow, 10);
+      if (Number.isFinite(row)) {
+        state.watchActiveVideoRow = row;
+        renderWatchLinksTab(state, getWatchCallbacks(), { preservePlayer: true });
+        refreshIcons();
+      }
+      return;
+    }
+
+    const socFilterBtn = e.target.closest('[data-watch-social-filter]');
+    if (socFilterBtn) {
+      state.watchSocialFilter = socFilterBtn.dataset.watchSocialFilter || 'all';
+      renderWatchLinksTab(state, getWatchCallbacks());
+      refreshIcons();
+      return;
+    }
+
+    const linksSourceBtn = e.target.closest('[data-watch-links-source]');
+    if (linksSourceBtn) {
+      state.watchLinksSource = linksSourceBtn.dataset.watchLinksSource || 'cleaned';
+      state.watchLinksCategory = 'all';
+      state.watchLinksIntent = 'all';
+      state.watchLinksStatus = 'all';
+      renderWatchLinksTab(state, getWatchCallbacks());
+      refreshIcons();
+      return;
+    }
+
+    const linksSortBtn = e.target.closest('[data-watch-links-sort]');
+    if (linksSortBtn) {
+      state.watchLinksSort = linksSortBtn.dataset.watchLinksSort || 'mentions';
+      renderWatchLinksTab(state, getWatchCallbacks());
+      refreshIcons();
+    }
+  });
+
+  watchPanelRoot.addEventListener('change', (e) => {
+    if (e.target.id === 'toggle-watch-autoadvance') {
+      state.watchAutoAdvance = e.target.checked;
+      return;
+    }
+    if (e.target.id === 'toggle-watch-show-watched') {
+      state.watchShowWatched = e.target.checked;
+      const list = getFilteredYouTubeQueue(state);
+      if (!list.some((x) => x.row === state.watchActiveVideoRow)) {
+        state.watchActiveVideoRow = list[0]?.row || null;
+      }
+      renderWatchLinksTab(state, getWatchCallbacks());
+      refreshIcons();
+      return;
+    }
+    if (e.target.id === 'toggle-watch-show-watched-social') {
+      state.watchShowWatchedSocial = e.target.checked;
+      renderWatchLinksTab(state, getWatchCallbacks());
+      refreshIcons();
+      return;
+    }
+    if (e.target.id === 'select-watch-links-cat') {
+      state.watchLinksCategory = e.target.value;
+      renderWatchLinksTab(state, getWatchCallbacks());
+      refreshIcons();
+      return;
+    }
+    if (e.target.id === 'select-watch-links-intent') {
+      state.watchLinksIntent = e.target.value;
+      renderWatchLinksTab(state, getWatchCallbacks());
+      refreshIcons();
+      return;
+    }
+    if (e.target.id === 'select-watch-links-status') {
+      state.watchLinksStatus = e.target.value;
+      renderWatchLinksTab(state, getWatchCallbacks());
+      refreshIcons();
+    }
+  });
+
+  watchPanelRoot.addEventListener('input', (e) => {
+    if (e.target.id === 'input-watch-links-search') {
+      state.watchLinksQuery = e.target.value;
+      renderWatchLinksTab(state, getWatchCallbacks());
+      refreshIcons();
+      const inp = document.getElementById('input-watch-links-search');
+      if (inp) {
+        inp.focus();
+        inp.setSelectionRange(inp.value.length, inp.value.length);
+      }
     }
   });
 }

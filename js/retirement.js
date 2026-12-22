@@ -3,13 +3,31 @@
 
 const LIVE_ETF_TICKERS = new Set(['VTI', 'VXUS', 'QQQM', 'XAR', 'QTUM']);
 
+const SAFE_SWEEP_BUFFER = 3000;
+const MIN_SWEEP_THRESHOLD = 1000;
+
 const BUCKET_META = [
-  { key: 'U.S. Core', tier: 'Core', buyTicker: 'VTI', defaultTarget: 0.55, color: 'bg-indigo-500', text: 'text-indigo-300', badge: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30' },
-  { key: 'International Core', tier: 'Core', buyTicker: 'VXUS', defaultTarget: 0.25, color: 'bg-sky-500', text: 'text-sky-300', badge: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
-  { key: 'AI / Nasdaq-100', tier: 'Satellite', buyTicker: 'QQQM', defaultTarget: 0.10, color: 'bg-emerald-500', text: 'text-emerald-300', badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
-  { key: 'Space / Defense', tier: 'Satellite', buyTicker: 'XAR', defaultTarget: 0.05, color: 'bg-amber-500', text: 'text-amber-300', badge: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
-  { key: 'Quantum / Chips', tier: 'Satellite', buyTicker: 'QTUM', defaultTarget: 0.05, color: 'bg-fuchsia-500', text: 'text-fuchsia-300', badge: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30' }
+  { key: 'U.S. Core', tier: 'Core', buyTicker: 'VTI', defaultTarget: 0.55, bandPct: 0.05, color: 'bg-indigo-500', text: 'text-indigo-300', badge: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30' },
+  { key: 'International Core', tier: 'Core', buyTicker: 'VXUS', defaultTarget: 0.25, bandPct: 0.05, color: 'bg-sky-500', text: 'text-sky-300', badge: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
+  { key: 'AI / Nasdaq-100', tier: 'Satellite', buyTicker: 'QQQM', defaultTarget: 0.10, bandPct: 0.03, color: 'bg-emerald-500', text: 'text-emerald-300', badge: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
+  { key: 'Space / Defense', tier: 'Satellite', buyTicker: 'XAR', defaultTarget: 0.05, bandPct: 0.025, color: 'bg-amber-500', text: 'text-amber-300', badge: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+  { key: 'Quantum / Chips', tier: 'Satellite', buyTicker: 'QTUM', defaultTarget: 0.05, bandPct: 0.025, color: 'bg-fuchsia-500', text: 'text-fuchsia-300', badge: 'bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30' }
 ];
+
+function parseManualUpdatedLabel(notes) {
+  const s = String(notes || '');
+  const isoMatch = s.match(/updated\s*:?\s*(\d{4}-\d{2}-\d{2})/i);
+  if (isoMatch) {
+    const [, y, m, d] = isoMatch[1].match(/^(\d{4})-(\d{2})-(\d{2})$/) || [];
+    if (m && d) {
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      return `Updated ${months[parseInt(m, 10) - 1]} ${parseInt(d, 10)}`;
+    }
+  }
+  const textMatch = s.match(/updated\s*:?\s*([A-Za-z]{3,9}\s+\d{1,2}(?:,?\s*\d{4})?)/i);
+  if (textMatch) return `Updated ${textMatch[1].trim()}`;
+  return 'Manual balance';
+}
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -78,7 +96,10 @@ export function computeRetirementModel(holdings) {
   const empowerBalance = empowerRows.reduce((s, r) => s + r.balance, 0);
   const horizonsRow = rows.find((r) => String(r.ticker).toUpperCase() === 'HORIZONS') || empowerRows[0] || null;
   const empowerFloor = horizonsRow && horizonsRow.floorAmount > 0 ? horizonsRow.floorAmount : 25000;
-  const transferrableSurplus = Math.max(0, empowerBalance - empowerFloor);
+  const safeSweepFloor = empowerFloor + SAFE_SWEEP_BUFFER;
+  const transferrableSurplus = Math.max(0, empowerBalance - safeSweepFloor);
+  const sweepReady = transferrableSurplus >= MIN_SWEEP_THRESHOLD;
+  const horizonsUpdatedLabel = parseManualUpdatedLabel(horizonsRow?.notes);
 
   const pcraCash = rows.filter((r) => r.isCash).reduce((s, r) => s + r.balance, 0);
   const pcraInvested = rows.filter((r) => !r.isEmpower && !r.isCash).reduce((s, r) => s + r.balance, 0);
@@ -114,6 +135,7 @@ export function computeRetirementModel(holdings) {
       targetDollars,
       driftDollars,
       driftPct,
+      inBand: Math.abs(driftPct) <= (meta.bandPct || 0.05),
       buyHolding,
       buyPrice: buyHolding ? buyHolding.price : 0
     };
@@ -127,8 +149,12 @@ export function computeRetirementModel(holdings) {
     totalBalance,
     empowerBalance,
     empowerFloor,
+    safeSweepFloor,
+    minSweepThreshold: MIN_SWEEP_THRESHOLD,
     horizonsRow,
+    horizonsUpdatedLabel,
     transferrableSurplus,
+    sweepReady,
     floorStatus,
     pcraInvested,
     pcraCash,
@@ -141,7 +167,8 @@ export function computeRetirementModel(holdings) {
     coreTargetPct,
     satelliteTargetPct,
     buckets,
-    defaultSweepAmount: Number((transferrableSurplus + pcraCash).toFixed(2))
+    defaultSweepAmount: Number(((sweepReady ? transferrableSurplus : 0) + pcraCash).toFixed(2)),
+    fullSafeSurplusPlusCash: Number((transferrableSurplus + pcraCash).toFixed(2))
   };
 }
 
@@ -153,6 +180,7 @@ export function computeSweepPlan(model, sweepAmountRaw, mode = 'internal') {
   let empowerTransfer = 0;
   let postEmpowerBalance = model.empowerBalance;
   let floorBreachDollars = 0;
+  let safeFloorBreachDollars = 0;
   let postTotal = model.totalBalance;
 
   if (isInternal) {
@@ -161,6 +189,9 @@ export function computeSweepPlan(model, sweepAmountRaw, mode = 'internal') {
     postEmpowerBalance = model.empowerBalance - empowerTransfer;
     if (empowerTransfer > 0 && postEmpowerBalance < model.empowerFloor) {
       floorBreachDollars = Math.max(0, model.empowerFloor - postEmpowerBalance);
+    }
+    if (empowerTransfer > 0 && postEmpowerBalance < model.safeSweepFloor) {
+      safeFloorBreachDollars = Math.max(0, model.safeSweepFloor - postEmpowerBalance);
     }
     // If the user enters more than total available Empower + Cash, treat the extra as external contribution
     const maxInternal = model.empowerBalance + model.pcraCash;
@@ -221,6 +252,7 @@ export function computeSweepPlan(model, sweepAmountRaw, mode = 'internal') {
     empowerTransfer,
     postEmpowerBalance,
     floorBreachDollars,
+    safeFloorBreachDollars,
     postTotal,
     allocations
   };
@@ -263,7 +295,7 @@ export function renderRetirementTab(state) {
         <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-400 shrink-0 mt-0.5"></i>
         <div class="text-xs text-amber-200 leading-relaxed">
           <span class="font-semibold text-amber-100">Near Empower Floor Buffer:</span>
-          Your Empower Core balance (${fmtUsd(model.empowerBalance)}) is within $3,000 of the ${fmtUsd(model.empowerFloor)} floor. Only <span class="font-mono font-semibold">${fmtUsd(model.transferrableSurplus)}</span> is safely transferrable to Schwab PCRA.
+          Your Empower Core balance (${fmtUsd(model.empowerBalance)}) is within your ${fmtUsd(model.safeSweepFloor)} Safe Sweep Floor ($3,000 buffer above the ${fmtUsd(model.empowerFloor)} plan floor). Hold sweeps until Empower Core exceeds ${fmtUsd(model.safeSweepFloor + model.minSweepThreshold)}.
         </div>
       </div>`;
   } else if (model.floorStatus === 'healthy') {
@@ -294,14 +326,17 @@ export function renderRetirementTab(state) {
     .map((b) => {
       const isUnder = b.driftDollars < -1;
       const isOver = b.driftDollars > 1;
+      const bandLabel = `±${(b.bandPct * 100).toFixed(1).replace(/\.0$/, '')}%`;
       const driftBadge =
         model.totalBalance === 0
           ? `<span class="text-[11px] text-slate-500 font-mono">Target ${fmtPct(b.targetPct)}</span>`
-          : isUnder
-            ? `<span class="text-[11px] font-mono font-semibold text-emerald-300">Buy ${fmtUsd(Math.abs(b.driftDollars))} (${fmtPct(b.driftPct, true)})</span>`
-            : isOver
-              ? `<span class="text-[11px] font-mono font-semibold text-amber-300">Over ${fmtUsd(b.driftDollars)} (${fmtPct(b.driftPct, true)})</span>`
-              : `<span class="text-[11px] font-mono text-slate-400">On target</span>`;
+          : b.inBand
+            ? `<span class="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300/90" title="Within ${bandLabel} guardrail (${fmtUsd(b.driftDollars, true)})"><span class="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-[10px] font-semibold">In Band ✓</span><span class="font-mono text-slate-400">${fmtPct(b.driftPct, true)}</span></span>`
+            : isUnder
+              ? `<span class="text-[11px] font-mono font-semibold text-emerald-300">Buy ${fmtUsd(Math.abs(b.driftDollars))} (${fmtPct(b.driftPct, true)})</span>`
+              : isOver
+                ? `<span class="text-[11px] font-mono font-semibold text-amber-300">Over ${fmtUsd(b.driftDollars)} (${fmtPct(b.driftPct, true)})</span>`
+                : `<span class="text-[11px] font-mono text-slate-400">On target</span>`;
 
       const tickersLabel = b.key === 'U.S. Core' ? 'HORIZONS + VTI' : b.buyTicker;
       return `
@@ -394,11 +429,20 @@ export function renderRetirementTab(state) {
       <div class="rounded-lg p-3 bg-rose-950/45 border border-rose-800/60 flex items-start gap-2.5 text-xs text-rose-200">
         <i data-lucide="shield-alert" class="w-4 h-4 text-rose-400 shrink-0 mt-0.5"></i>
         <div>
-          <span class="font-semibold text-rose-100">Floor Breach Warning:</span>
-          Sweeping ${fmtUsd(plan.sweepAmount)} (${fmtUsd(plan.cashUsed)} PCRA cash + ${fmtUsd(plan.empowerTransfer)} from Empower) would drop Empower Horizons to <span class="font-mono font-semibold">${fmtUsd(Math.max(0, plan.postEmpowerBalance))}</span> — <span class="font-mono font-semibold">${fmtUsd(plan.floorBreachDollars)}</span> below your ${fmtUsd(model.empowerFloor)} floor. Cap your internal sweep at <span class="font-mono font-semibold">${fmtUsd(model.defaultSweepAmount)}</span>.
+          <span class="font-semibold text-rose-100">Mandatory Floor Breach Warning:</span>
+          Sweeping ${fmtUsd(plan.sweepAmount)} (${fmtUsd(plan.cashUsed)} PCRA cash + ${fmtUsd(plan.empowerTransfer)} from Empower) would drop Empower Horizons to <span class="font-mono font-semibold">${fmtUsd(Math.max(0, plan.postEmpowerBalance))}</span> — <span class="font-mono font-semibold">${fmtUsd(plan.floorBreachDollars)}</span> below your ${fmtUsd(model.empowerFloor)} plan floor. Cap internal sweeps to keep at least ${fmtUsd(model.safeSweepFloor)} in Empower Core.
         </div>
       </div>`
-      : '';
+      : plan.mode === 'internal' && plan.safeFloorBreachDollars > 0.01
+        ? `
+      <div class="rounded-lg p-3 bg-amber-950/40 border border-amber-700/50 flex items-start gap-2.5 text-xs text-amber-200">
+        <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-400 shrink-0 mt-0.5"></i>
+        <div>
+          <span class="font-semibold text-amber-100">Safe Sweep Buffer Warning:</span>
+          This transfer would leave Empower Horizons at <span class="font-mono font-semibold">${fmtUsd(plan.postEmpowerBalance)}</span> — dipping <span class="font-mono font-semibold">${fmtUsd(plan.safeFloorBreachDollars)}</span> into your $3,000 afternoon-dip &amp; PCRA fee cushion (${fmtUsd(model.safeSweepFloor)} safe floor). Safe transferrable surplus is <span class="font-mono font-semibold">${fmtUsd(model.transferrableSurplus)}</span>.
+        </div>
+      </div>`
+        : '';
 
   const sweepRowsHtml = plan.allocations
     .map((a) => {
@@ -464,12 +508,20 @@ export function renderRetirementTab(state) {
           ${floorBadgeHtml}
         </div>
         <p class="text-xl sm:text-2xl font-mono font-bold text-indigo-300 mt-1">${fmtUsd(model.empowerBalance)}</p>
-        <p class="text-xs text-slate-400 mt-0.5">Mandatory floor: <span class="font-mono text-slate-300">${fmtUsd(model.empowerFloor)}</span></p>
+        <div class="flex flex-wrap items-center justify-between gap-1.5 mt-1">
+          <p class="text-[11px] text-slate-400">Plan: <span class="font-mono text-slate-300">${fmtUsd(model.empowerFloor)}</span> · Safe: <span class="font-mono text-slate-300">${fmtUsd(model.safeSweepFloor)}</span></p>
+          <span class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700" title="HORIZONS is updated manually from Empower">${escapeHtml(model.horizonsUpdatedLabel)}</span>
+        </div>
       </div>
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
-        <p class="text-xs text-slate-400 font-medium">Transferrable Surplus</p>
-        <p class="text-xl sm:text-2xl font-mono font-bold ${model.transferrableSurplus > 0 ? 'text-emerald-400' : 'text-slate-400'} mt-1">${fmtUsd(model.transferrableSurplus)}</p>
-        <p class="text-xs text-slate-400 mt-0.5">Safe to sweep to Schwab PCRA</p>
+        <div class="flex items-center justify-between gap-2">
+          <p class="text-xs text-slate-400 font-medium">Safe Sweep Surplus</p>
+          ${model.sweepReady
+            ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">Sweep Ready</span>`
+            : `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700">Hold (&lt;$1k)</span>`}
+        </div>
+        <p class="text-xl sm:text-2xl font-mono font-bold ${model.sweepReady ? 'text-emerald-400' : 'text-slate-300'} mt-1">${fmtUsd(model.transferrableSurplus)}</p>
+        <p class="text-[11px] text-slate-400 mt-0.5">${model.sweepReady ? `Above ${fmtUsd(model.safeSweepFloor)} safe floor · ready to sweep` : `Hold until ≥ $1,000 above ${fmtUsd(model.safeSweepFloor)} safe floor`}</p>
       </div>
       <div class="bg-slate-900 border border-slate-800 rounded-xl p-4">
         <p class="text-xs text-slate-400 font-medium">Schwab PCRA Total</p>
@@ -539,7 +591,7 @@ export function renderRetirementTab(state) {
           <input id="input-retirement-sweep" type="number" step="100" min="0" value="${Number(state.retirementSweepAmount || 0)}" class="w-28 bg-transparent text-sm font-mono font-semibold text-white focus:outline-none text-right" />
         </div>
         <button id="btn-sweep-fill-all" type="button" class="text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 px-3 py-1.5 rounded-lg border border-slate-700 transition">
-          Surplus + Cash (${fmtUsd(model.defaultSweepAmount)})
+          Safe Surplus + Cash (${fmtUsd(model.fullSafeSurplusPlusCash)})
         </button>
         <button id="btn-sweep-fill-cash" type="button" class="text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 px-3 py-1.5 rounded-lg border border-slate-700 transition">
           PCRA Cash (${fmtUsd(model.pcraCash)})

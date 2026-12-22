@@ -1,3 +1,4 @@
+import { getAnthonyNotificationInfo } from './watch-links.js?v=20261220a';
 import { BUCKET_DEFS } from './config.js?v=20261218c';
 import { formatCardNumber, maskCardNumber } from './vault.js?v=20261218c';
 import {
@@ -264,7 +265,7 @@ export function renderTabNotificationDots(state) {
   const empowerBal = horizons ? (horizons.currentBalance || horizons.shares * horizons.price || 0) : 0;
   const empowerFloor = horizons && horizons.floorAmount > 0 ? horizons.floorAmount : 25000;
   const retireBelowFloor = empowerBal > 0 && empowerBal < empowerFloor;
-  const retireSurplus = empowerBal > empowerFloor;
+  const retireSurplus = empowerBal >= (empowerFloor + 3000 + 1000);
 
   // Jan 15 annual check-in within 30 days
   const now = new Date();
@@ -294,21 +295,47 @@ export function renderTabNotificationDots(state) {
       : retireSurplus || checkInSoon
         ? { show: true, cls: 'bg-amber-400' }
         : { show: false, cls: '' },
-    more: activeOpen.length > 0
-      ? { show: true, cls: 'bg-amber-400' }
-      : { show: false, cls: '' }
+    watch: (() => {
+      const aInfo = getAnthonyNotificationInfo(state);
+      if (aInfo.hasNewSync) return { show: true, cls: 'bg-rose-400' };
+      if (aInfo.unwatchedTotal > 0) return { show: true, cls: 'bg-sky-400' };
+      return { show: false, cls: '' };
+    })(),
+    more: (() => {
+      const aInfo = getAnthonyNotificationInfo(state);
+      if (aInfo.hasNewSync) return { show: true, cls: 'bg-rose-400' };
+      if (activeOpen.length > 0) return { show: true, cls: 'bg-amber-400' };
+      return { show: false, cls: '' };
+    })()
   };
 
   Object.entries(dots).forEach(([tab, info]) => {
     document.querySelectorAll(`[data-tab-dot="${tab}"]`).forEach((el) => {
+      const isMobileDot = Boolean(el.closest('#mobile-bottom-nav'));
+      const posCls = isMobileDot ? 'absolute -top-0.5 -right-1 ' : '';
       if (info.show) {
-        el.className = `w-2 h-2 rounded-full ${info.cls} ring-2 ring-slate-900`;
+        el.className = `${posCls}w-2 h-2 rounded-full ${info.cls} ring-2 ring-slate-900`;
         el.classList.remove('hidden');
       } else {
         el.classList.add('hidden');
       }
     });
   });
+
+  // Update Watch & Links badge inside More drawer
+  const moreWatchBadge = document.getElementById('more-watch-badge');
+  if (moreWatchBadge) {
+    const aInfo = getAnthonyNotificationInfo(state);
+    if (aInfo.hasNewSync) {
+      moreWatchBadge.textContent = aInfo.unwatchedTotal > 0 ? `NEW · ${aInfo.unwatchedTotal}` : 'NEW';
+      moreWatchBadge.className = 'shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-200 border border-rose-500/40';
+    } else if (aInfo.unwatchedTotal > 0) {
+      moreWatchBadge.textContent = `${aInfo.unwatchedTotal} unwatched`;
+      moreWatchBadge.className = 'shrink-0 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700';
+    } else {
+      moreWatchBadge.classList.add('hidden');
+    }
+  }
 
   // Update header Sync Updates bell badge
   const bellBadge = document.getElementById('header-sync-badge');

@@ -1,4 +1,4 @@
-import { SHEET_RANGES, MOM_SHEET_RANGES } from './config.js?v=20261218c';
+import { SHEET_RANGES, MOM_SHEET_RANGES, ANTHONY_SHEET_RANGES } from './config.js?v=20261220a';
 
 function parseNum(val) {
   const cleaned = String(val ?? '').replace(/[^0-9.-]/g, '');
@@ -560,4 +560,219 @@ function parseRetirementPortfolio(rows) {
       };
     })
     .filter((h) => h.ticker && h.ticker !== 'TOTAL');
+}
+
+
+// =============================================================================
+// ANTHONY'S SHARED LINKS & WATCH QUEUE WORKBOOK PARSERS & WRITE-BACKS
+// =============================================================================
+
+export async function fetchAnthonySheetData(spreadsheetId, token, onUnauthorized) {
+  const query = ANTHONY_SHEET_RANGES.map((r) => 'ranges=' + encodeURIComponent(r)).join('&');
+  const url =
+    'https://sheets.googleapis.com/v4/spreadsheets/' +
+    encodeURIComponent(spreadsheetId) +
+    '/values:batchGet?' +
+    query +
+    '&valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING';
+
+  const data = await sheetsFetch(url, token, {}, onUnauthorized);
+  const vr = data.valueRanges || [];
+
+  return {
+    watchQueue: parseAnthonyWatchQueue(vr[0]?.values || []),
+    cleanedLinks: parseAnthonyCleanedLinks(vr[1]?.values || []),
+    sharedLinks: parseAnthonySharedLinks(vr[2]?.values || []),
+    anthonySyncLog: parseAnthonySyncLog(vr[3]?.values || [])
+  };
+}
+
+export async function markAnthonyWatchItem(spreadsheetId, token, rowNumber, watchedStatus, dateWatched, onUnauthorized) {
+  const updates = [
+    {
+      range: `'Fun Watch Queue'!J${rowNumber}:K${rowNumber}`,
+      values: [[watchedStatus, dateWatched || '']]
+    }
+  ];
+  await batchUpdateCells(spreadsheetId, token, updates, onUnauthorized);
+}
+
+export async function promoteWatchItemToLinksArchive(spreadsheetId, token, item, onUnauthorized) {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const rowValues = [
+    todayIso,
+    'Yes',
+    'Video / Inspiration',
+    item.mediaType || item.platform || 'YouTube',
+    'Inspo / Just Sharing',
+    item.title || 'Shared Video',
+    item.url || '',
+    'Anthony',
+    item.mentionCount || 1,
+    'Idea',
+    '',
+    ''
+  ];
+  await appendRow(
+    spreadsheetId,
+    token,
+    "'Cleaned Links Archive'!B9:M",
+    rowValues,
+    onUnauthorized
+  );
+}
+
+function findHeaderRowIndex(rows, matchFn) {
+  for (let i = 0; i < Math.min(rows.length, 25); i++) {
+    const r = rows[i] || [];
+    const normalized = r.map((c) => String(c ?? '').trim().toLowerCase());
+    if (matchFn(normalized)) return i;
+  }
+  return -1;
+}
+
+export function extractYouTubeVideoId(url) {
+  const s = String(url ?? '').trim();
+  if (!s) return '';
+  const patterns = [
+    /(?:youtube\.com\/shorts\/)([a-zA-Z0-9_-]{11})/i,
+    /(?:youtu\.be\/)([a-zA-Z0-9_-]{11})/i,
+    /[?&]v=([a-zA-Z0-9_-]{11})/i,
+    /(?:youtube\.com\/embed\/)([a-zA-Z0-9_-]{11})/i,
+    /(?:youtube\.com\/live\/)([a-zA-Z0-9_-]{11})/i
+  ];
+  for (const re of patterns) {
+    const m = s.match(re);
+    if (m && m[1]) return m[1];
+  }
+  return '';
+}
+
+function parseAnthonyWatchQueue(rows) {
+  const headerIdx = findHeaderRowIndex(rows, (cols) =>
+    cols.includes('date sent') && (cols.includes('platform') || cols.includes('link / url'))
+  );
+  const startIdx = headerIdx >= 0 ? headerIdx + 1 : 8;
+  const items = [];
+  for (let i = startIdx; i < rows.length; i++) {
+    const r = rows[i] || [];
+    const platform = String(r[1] ?? '').trim();
+    const mediaType = String(r[2] ?? '').trim();
+    const title = String(r[3] ?? '').trim();
+    const url = String(r[5] ?? '').trim();
+    if (!title && !url) continue;
+    const rawVid = String(r[6] ?? '').trim();
+    const videoId = /^[a-zA-Z0-9_-]{11}$/.test(rawVid) ? rawVid : extractYouTubeVideoId(url);
+    const watchedStatus = String(r[8] ?? '').trim() || 'Unwatched';
+    const isYouTube = /youtube/i.test(platform) || Boolean(videoId);
+    const isShort = /short/i.test(mediaType) || /youtube\.com\/shorts\//i.test(url);
+    items.push({
+      row: i + 1, // 1-based Google Sheets row (range starts at B1)
+      dateSent: parseSheetDate(r[0]),
+      platform: platform || (isYouTube ? 'YouTube' : 'Other'),
+      mediaType: mediaType || (isShort ? 'Short' : 'Video'),
+      title: title || url,
+      channel: String(r[4] ?? '').trim(),
+      url,
+      videoId,
+      mentionCount: parseNum(r[7]) || 1,
+      watchedStatus,
+      isWatched: /^watched$/i.test(watchedStatus),
+      dateWatched: parseSheetDate(r[9]),
+      replyContext: String(r[10] ?? '').trim(),
+      batch: String(r[11] ?? '').trim(),
+      isYouTube,
+      isShort
+    });
+  }
+  return items;
+}
+
+function parseAnthonyCleanedLinks(rows) {
+  const headerIdx = findHeaderRowIndex(rows, (cols) =>
+    cols.includes('date logged') && cols.includes('actionable')
+  );
+  const startIdx = headerIdx >= 0 ? headerIdx + 1 : 9;
+  const items = [];
+  for (let i = startIdx; i < rows.length; i++) {
+    const r = rows[i] || [];
+    const title = String(r[5] ?? '').trim();
+    const url = String(r[6] ?? '').trim();
+    if (!title && !url) continue;
+    items.push({
+      row: i + 1,
+      dateLogged: parseSheetDate(r[0]),
+      actionable: String(r[1] ?? '').trim(),
+      category: String(r[2] ?? '').trim() || 'Uncategorized',
+      subTag: String(r[3] ?? '').trim(),
+      intent: String(r[4] ?? '').trim() || 'Inspo / Just Sharing',
+      title: title || url,
+      url,
+      sender: String(r[7] ?? '').trim() || 'Anthony',
+      mentionCount: parseNum(r[8]) || 1,
+      status: String(r[9] ?? '').trim() || 'Idea',
+      currentPrice: formatSheetMoneyOrText(r[10]),
+      targetPrice: formatSheetMoneyOrText(r[11]),
+      notes: '',
+      sourceTab: 'Cleaned Links Archive'
+    });
+  }
+  return items;
+}
+
+function parseAnthonySharedLinks(rows) {
+  const headerIdx = findHeaderRowIndex(rows, (cols) =>
+    cols.includes('date logged') && cols.includes('category') && !cols.includes('actionable')
+  );
+  const startIdx = headerIdx >= 0 ? headerIdx + 1 : 4;
+  const items = [];
+  for (let i = startIdx; i < rows.length; i++) {
+    const r = rows[i] || [];
+    const title = String(r[4] ?? '').trim();
+    const url = String(r[5] ?? '').trim();
+    if (!title && !url) continue;
+    items.push({
+      row: i + 1,
+      dateLogged: parseSheetDate(r[0]),
+      actionable: 'Yes',
+      category: String(r[1] ?? '').trim() || 'Uncategorized',
+      subTag: String(r[2] ?? '').trim(),
+      intent: String(r[3] ?? '').trim() || 'Inspo / Just Sharing',
+      title: title || url,
+      url,
+      sender: String(r[6] ?? '').trim() || 'Anthony',
+      mentionCount: parseNum(r[7]) || 1,
+      status: String(r[8] ?? '').trim() || 'Idea',
+      currentPrice: formatSheetMoneyOrText(r[9]),
+      targetPrice: formatSheetMoneyOrText(r[10]),
+      notes: String(r[11] ?? '').trim(),
+      sourceTab: 'Shared Links Index'
+    });
+  }
+  return items;
+}
+
+function parseAnthonySyncLog(rows) {
+  const headerIdx = findHeaderRowIndex(rows, (cols) =>
+    cols.includes('sync timestamp')
+  );
+  const startIdx = headerIdx >= 0 ? headerIdx + 1 : 5;
+  const items = [];
+  for (let i = startIdx; i < rows.length; i++) {
+    const r = rows[i] || [];
+    const timestamp = parseSheetTimestamp(r[0]);
+    if (!timestamp) continue;
+    items.push({
+      row: i + 1,
+      timestamp,
+      windowCovered: String(r[1] ?? '').trim(),
+      newLinksFound: parseNum(r[2]),
+      duplicatesSkipped: parseNum(r[3]),
+      actionableAdded: parseNum(r[4]),
+      watchQueueAdded: parseNum(r[5]),
+      status: String(r[6] ?? '').trim(),
+      notes: String(r[7] ?? '').trim()
+    });
+  }
+  return items;
 }
